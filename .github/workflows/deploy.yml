@@ -35,6 +35,8 @@ jobs:
       - name: Build
         env:
           VITE_POSTHOG_PROJECT_TOKEN: ${{ secrets.VITE_POSTHOG_PROJECT_TOKEN }}
+          # Initial publication stays FREE until the Production API is verified.
+          VITE_ENSOUND_API_BASE_URL: ''
           VITE_POSTHOG_HOST: ${{ secrets.VITE_POSTHOG_HOST }}
         run: npm run build
 

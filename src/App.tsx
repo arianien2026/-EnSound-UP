@@ -1,3 +1,6 @@
+import { BuyerPanel } from './payment/BuyerPanel'
+import { useBuyer } from './payment/useBuyer'
+import { initialClaim } from './payment/bootstrap'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import posthog from 'posthog-js'
 import { lookupCmudictWord } from './pronunciation/cmudictLookup'
@@ -82,12 +85,12 @@ type FreeUsage = {
 const FREE_USAGE_KEY = 'ensound-free-usage'
 
 export default function App() {
-const [accessLevel, setAccessLevel] = useState<'free' | 'full'>('free')
-const isFull = accessLevel === 'full'
+const buyer = useBuyer()
+const isFull = buyer.full
 type PaywallReason = 'repeat' | 'questions' | null
 
 const [paywallReason, setPaywallReason] = useState<PaywallReason>(null)
-  const [showProductInfo, setShowProductInfo] = useState(false)
+  const [showProductInfo, setShowProductInfo] = useState(Boolean(initialClaim))
   const [legalPage, setLegalPage] = useState<'terms' | 'refund' | 'privacy' | null>(null)
 
   const [freeUsage, setFreeUsage] = useState<FreeUsage>(() => {
@@ -941,8 +944,8 @@ function nextChallengeQuestion() {
             </p>
             <p style={{ margin: '0 0 14px', fontSize: '0.92rem', lineHeight: 1.6 }}>
               {t(
-                '線上付款（正式開放後由綠界科技提供付款服務）',
-                'Online payment (payment service will be provided by ECPay after launch).',
+                '線上付款由綠界科技提供。',
+                'Online payment is provided by ECPay.',
               )}
             </p>
 
@@ -957,6 +960,7 @@ function nextChallengeQuestion() {
             </p>
           </div>
 
+          {buyer.client && <BuyerPanel client={buyer.client} />}
           <p style={{ margin: 0, fontSize: '0.92rem' }}>
             {t('客服：', 'Support: ')}
             <a href="mailto:uptools.support@gmail.com">uptools.support@gmail.com</a>
