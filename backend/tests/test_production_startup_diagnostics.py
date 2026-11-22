@@ -4,6 +4,10 @@ import sys
 from pathlib import Path
 
 import pytest
+from psycopg import errors
+from sqlalchemy.exc import OperationalError as WrappedOperationalError
+
+from scripts.check_production_startup import classify_connection_failure
 
 BACKEND = Path(__file__).resolve().parents[1]
 
@@ -85,7 +89,8 @@ def test_startup_failure_emits_only_fixed_code_and_exits_nonzero(stage):
     result = run_startup(stage)
     assert result.returncode == 1
     assert result.stdout == ""
-    assert result.stderr == f"Production startup check failed [{stage}]\n"
+    code = "DATABASE_CONNECT/UNKNOWN_CONNECTION_FAILURE" if stage == "DATABASE_CONNECT" else stage
+    assert result.stderr == f"Production startup check failed [{code}]\n"
 
 
 def test_success_preserves_existing_startup_output():
@@ -93,3 +98,62 @@ def test_success_preserves_existing_startup_output():
     assert result.returncode == 0, result.stderr
     assert result.stdout == "Production startup check passed\n"
     assert result.stderr == ""
+
+
+@pytest.mark.parametrize(
+    ("detail", "code"),
+    [
+        ("could not translate host name", "DNS_FAILURE"),
+        ("connection refused", "TCP_FAILURE"),
+        ("SSL error: certificate verify failed", "TLS_FAILURE"),
+        ("password authentication failed", "AUTH_FAILURE"),
+        ("connection timeout expired", "TIMEOUT"),
+        ("unspecified driver error", "UNKNOWN_CONNECTION_FAILURE"),
+        ("connection refused followed by timeout expired", "UNKNOWN_CONNECTION_FAILURE"),
+    ],
+)
+def test_connection_diagnostic_emits_only_fixed_code(detail, code):
+    harness = HARNESS.replace(
+        'RuntimeError("SYNTHETIC_SECRET_MUST_NOT_APPEAR")',
+        'WrappedOperationalError(None, None, OperationalError(sys.argv[2]))',
+    )
+    harness = """from psycopg import OperationalError
+from sqlalchemy.exc import OperationalError as WrappedOperationalError
+""" + harness
+    result = subprocess.run(
+        [sys.executable, "-c", harness, "DATABASE_CONNECT", detail + " SYNTHETIC_SECRET"],
+        cwd=BACKEND,
+        env={"PATH": os.defpath, "EMAIL_TRANSPORT": "disabled"},
+        capture_output=True,
+        text=True,
+        timeout=15,
+    )
+    assert result.returncode == 1
+    assert result.stdout == ""
+    assert result.stderr == f"Production startup check failed [DATABASE_CONNECT/{code}]\n"
+
+
+def test_authentication_sqlstate_classifies_without_message():
+    wrapped = WrappedOperationalError(None, None, errors.InvalidPassword("synthetic"))
+    assert classify_connection_failure(wrapped) == "AUTH_FAILURE"
+
+
+def test_actual_local_driver_connection_refused():
+    from socket import AF_INET, SOCK_STREAM, socket
+
+    from sqlalchemy import create_engine
+
+    # Reserve a localhost port without listening. No external connection is made.
+    with socket(AF_INET, SOCK_STREAM) as reserved:
+        reserved.bind(("127.0.0.1", 0))
+        port = reserved.getsockname()[1]
+        engine = create_engine(
+            f"postgresql+psycopg://synthetic@127.0.0.1:{port}/synthetic",
+            connect_args={"connect_timeout": 2, "sslmode": "verify-full"},
+        )
+        try:
+            with pytest.raises(WrappedOperationalError) as failure:
+                engine.connect()
+            assert classify_connection_failure(failure.value) == "TCP_FAILURE"
+        finally:
+            engine.dispose()
