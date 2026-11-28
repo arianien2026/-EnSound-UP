@@ -7,7 +7,7 @@ import pytest
 from psycopg import errors
 from sqlalchemy.exc import OperationalError as WrappedOperationalError
 
-from scripts.check_production_startup import classify_connection_failure
+from scripts.check_production_startup import classify_connection_failure, connection_failure_family
 
 BACKEND = Path(__file__).resolve().parents[1]
 
@@ -89,7 +89,7 @@ def test_startup_failure_emits_only_fixed_code_and_exits_nonzero(stage):
     result = run_startup(stage)
     assert result.returncode == 1
     assert result.stdout == ""
-    code = "DATABASE_CONNECT/UNKNOWN_CONNECTION_FAILURE" if stage == "DATABASE_CONNECT" else stage
+    code = "DATABASE_CONNECT/UNKNOWN_CONNECTION_FAILURE/OTHER_ERROR" if stage == "DATABASE_CONNECT" else stage
     assert result.stderr == f"Production startup check failed [{code}]\n"
 
 
@@ -130,7 +130,8 @@ from sqlalchemy.exc import OperationalError as WrappedOperationalError
     )
     assert result.returncode == 1
     assert result.stdout == ""
-    assert result.stderr == f"Production startup check failed [DATABASE_CONNECT/{code}]\n"
+    suffix = "/LIBPQ_OPERATIONAL" if code == "UNKNOWN_CONNECTION_FAILURE" else ""
+    assert result.stderr == f"Production startup check failed [DATABASE_CONNECT/{code}{suffix}]\n"
 
 
 def test_authentication_sqlstate_classifies_without_message():
@@ -157,3 +158,44 @@ def test_actual_local_driver_connection_refused():
             assert classify_connection_failure(failure.value) == "TCP_FAILURE"
         finally:
             engine.dispose()
+
+
+def test_wrapped_driver_error_with_chained_os_errno():
+    import errno
+
+    from psycopg import OperationalError
+
+    driver = OperationalError("private synthetic information")
+    driver.__cause__ = OSError(errno.ENETUNREACH, "private synthetic address")
+    wrapped = WrappedOperationalError(None, None, driver)
+    assert classify_connection_failure(wrapped) == "TCP_FAILURE"
+
+
+def test_cyclic_chain_terminates_with_unknown():
+    error = RuntimeError("private synthetic information")
+    error.__cause__ = error
+    assert classify_connection_failure(error) == "UNKNOWN_CONNECTION_FAILURE"
+    assert connection_failure_family(error) == "OTHER_ERROR"
+
+
+def test_sqlstate_family_for_invalid_catalog():
+    error = errors.InvalidCatalogName("private synthetic database")
+    assert classify_connection_failure(error) == "UNKNOWN_CONNECTION_FAILURE"
+    assert connection_failure_family(error) == "POSTGRES_INVALID_CATALOG"
+
+
+def test_driver_timeout_type_does_not_require_message_matching():
+    error = WrappedOperationalError(None, None, errors.ConnectionTimeout("private synthetic value"))
+    assert classify_connection_failure(error) == "TIMEOUT"
+
+
+@pytest.mark.parametrize(("detail", "family"), [
+    ("server closed the connection unexpectedly", "LIBPQ_PEER_CLOSED"),
+    ("invalid connection option", "LIBPQ_INVALID_OPTION"),
+])
+def test_libpq_family_uses_fixed_labels(detail, family):
+    from psycopg import OperationalError
+
+    error = WrappedOperationalError(None, None, OperationalError(detail + " SYNTHETIC_SECRET"))
+    assert classify_connection_failure(error) == "UNKNOWN_CONNECTION_FAILURE"
+    assert connection_failure_family(error) == family

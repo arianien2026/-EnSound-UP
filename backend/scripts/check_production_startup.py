@@ -1,9 +1,13 @@
 """Read-only startup gate for the independently provisioned Production database."""
+from collections.abc import Iterator
+import errno
 import os
+import ssl
 from socket import gaierror
 
-from psycopg import OperationalError
-from sqlalchemy.exc import DBAPIError
+from psycopg import Error as PsycopgError, OperationalError
+from psycopg.errors import ConnectionTimeout
+from sqlalchemy.exc import DBAPIError, SQLAlchemyError
 
 from sqlalchemy import inspect, text
 
@@ -15,19 +19,49 @@ from app.services.email_delivery import get_email_config
 from scripts.check_neon_readonly import EXPECTED_REVISION, EXPECTED_TABLES, verify_driver_security
 
 
+def _connection_errors(error: BaseException) -> Iterator[BaseException]:
+    """Inspect driver wrappers and causal exceptions without rendering them."""
+    pending = [error]
+    seen = set()
+    while pending:
+        current = pending.pop()
+        if id(current) in seen:
+            continue
+        seen.add(id(current))
+        yield current
+        cause = current.__cause__
+        if cause is None and not current.__suppress_context__:
+            cause = current.__context__
+        if cause is not None:
+            pending.append(cause)
+        if isinstance(current, DBAPIError) and isinstance(current.orig, BaseException):
+            pending.append(current.orig)
+
 
 def classify_connection_failure(error: Exception) -> str:
+    codes = {_connection_code(item) for item in _connection_errors(error)} - {"UNKNOWN_CONNECTION_FAILURE"}
+    return codes.pop() if len(codes) == 1 else "UNKNOWN_CONNECTION_FAILURE"
+
+
+def _connection_code(driver_error: BaseException) -> str:
     """Return a fixed code. Driver details are used only for local matching."""
-    driver_error = error.orig if isinstance(error, DBAPIError) else error
     if isinstance(driver_error, gaierror):
         return "DNS_FAILURE"
-    if isinstance(driver_error, TimeoutError):
+    if isinstance(driver_error, ssl.SSLError):
+        return "TLS_FAILURE"
+    if isinstance(driver_error, (TimeoutError, ConnectionTimeout)) or (
+        isinstance(driver_error, OSError) and driver_error.errno == errno.ETIMEDOUT
+    ):
         return "TIMEOUT"
-    if isinstance(driver_error, (ConnectionRefusedError, ConnectionResetError)):
+    if isinstance(driver_error, (ConnectionRefusedError, ConnectionResetError)) or (
+        isinstance(driver_error, OSError) and driver_error.errno in {
+            errno.ECONNREFUSED, errno.ECONNRESET, errno.ENETUNREACH, errno.EHOSTUNREACH,
+        }
+    ):
         return "TCP_FAILURE"
+    if isinstance(driver_error, PsycopgError) and (driver_error.sqlstate or "").startswith("28"):
+        return "AUTH_FAILURE"
     if isinstance(driver_error, OperationalError):
-        if (driver_error.sqlstate or "").startswith("28"):
-            return "AUTH_FAILURE"
         detail = str(driver_error).lower()
         matches = [
             code for code, phrases in (
@@ -44,6 +78,31 @@ def classify_connection_failure(error: Exception) -> str:
         if len(matches) == 1:
             return matches[0]
     return "UNKNOWN_CONNECTION_FAILURE"
+
+
+def connection_failure_family(error: Exception) -> str:
+    """Report a fixed family label for an otherwise unclassified error."""
+    for item in _connection_errors(error):
+        if isinstance(item, PsycopgError):
+            if item.sqlstate == "3D000":
+                return "POSTGRES_INVALID_CATALOG"
+            if item.sqlstate == "53300":
+                return "POSTGRES_TOO_MANY_CONNECTIONS"
+            if item.sqlstate == "57P03":
+                return "POSTGRES_CANNOT_CONNECT_NOW"
+            if item.sqlstate:
+                return "POSTGRES_SQLSTATE_PRESENT"
+            if isinstance(item, OperationalError):
+                detail = str(item).lower()
+                if "server closed the connection unexpectedly" in detail:
+                    return "LIBPQ_PEER_CLOSED"
+                if "invalid connection option" in detail:
+                    return "LIBPQ_INVALID_OPTION"
+                return "LIBPQ_OPERATIONAL"
+            return "PSYCOPG_ERROR"
+        if isinstance(item, OSError):
+            return "OS_ERROR"
+    return "SQLALCHEMY_ERROR" if isinstance(error, SQLAlchemyError) else "OTHER_ERROR"
 
 
 def verify(report_stage=lambda _stage: None) -> None:
@@ -83,7 +142,10 @@ def main() -> None:
         verify(report_stage)
     except Exception as error:
         if stage == "DATABASE_CONNECT":
-            stage = f"{stage}/{classify_connection_failure(error)}"
+            code = classify_connection_failure(error)
+            stage = f"{stage}/{code}"
+            if code == "UNKNOWN_CONNECTION_FAILURE":
+                stage = f"{stage}/{connection_failure_family(error)}"
         raise SystemExit(f"Production startup check failed [{stage}]") from None
     print("Production startup check passed")
 
