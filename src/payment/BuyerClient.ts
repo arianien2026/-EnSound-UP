@@ -78,9 +78,9 @@ export class BuyerClient {
     if (!response.ok) throw new BuyerError(response.status)
     return response.json()
   }
-  private device(): Device | null {
+  private device(saved = this.read(DEVICE_KEY)): Device | null {
     try {
-      const d = JSON.parse(this.read(DEVICE_KEY) || 'null')
+      const d = JSON.parse(saved || 'null')
       return d && uuidPattern.test(d.deviceId) && tokenPattern.test(d.credential) &&
         Number.isFinite(Date.parse(d.expiresAt)) ? d : null
     } catch { return null }
@@ -97,17 +97,19 @@ export class BuyerClient {
     else await this.revalidate()
     if (this.state.orderId) await this.refreshOrder()
   }
-  async revalidate() {
+  async revalidate(): Promise<void> {
     const rev = ++this.revision
     clearTimeout(this.expiryTimer)
-    const d = this.device()
-    this.update({ full: false }) // Never trust a persisted flag or a cached authorization.
+    const saved = this.read(DEVICE_KEY)
+    const d = this.device(saved)
+    this.update({ full: false, message: 'checking' }) // Never trust a persisted flag or a cached authorization.
     if (!d) { this.update({ message: 'free' }); return }
     if (Date.parse(d.expiresAt) <= this.now()) { this.remove(DEVICE_KEY); this.update({ message: 'expired' }); return }
     try {
       const data = await this.request('/access/status', undefined,
         { Authorization: 'Bearer ' + d.credential, 'X-Device-Id': d.deviceId })
       if (rev !== this.revision) return
+      if (this.read(DEVICE_KEY) !== saved) return this.revalidate()
       const expiry = Date.parse(data.credential_expires_at)
       if (data.status !== 'active' || data.product_code !== PRODUCT || !Number.isFinite(expiry) || expiry <= this.now()) throw new BuyerError(401)
       this.update({ full: true, message: 'active' })
@@ -115,6 +117,7 @@ export class BuyerClient {
       this.expiryTimer = setTimeout(() => { this.deny('expired') }, Math.min(expiry - this.now(), 2147483647))
     } catch (error) {
       if (rev !== this.revision) return
+      if (this.read(DEVICE_KEY) !== saved) return this.revalidate()
       if (error instanceof BuyerError && [401, 403].includes(error.status)) this.remove(DEVICE_KEY)
       this.update({ full: false, message: error instanceof BuyerError && [401, 403].includes(error.status) ? 'denied' : 'unavailable' })
     }
@@ -166,7 +169,7 @@ export class BuyerClient {
     if (!tokenPattern.test(proof)) { this.update({ message: 'link_expired' }); return }
     this.update({ busy: true })
     try {
-      let deviceId = this.read(DEVICE_ID_KEY)
+      let deviceId = this.device()?.deviceId ?? this.read(DEVICE_ID_KEY)
       if (!deviceId || !uuidPattern.test(deviceId)) { deviceId = this.newId(); this.write(DEVICE_ID_KEY, deviceId) }
       const data = await this.request('/access/devices', { claim_session: proof, device_id: deviceId })
       if (!tokenPattern.test(data.device_credential) || Date.parse(data.credential_expires_at) <= this.now() || !Number.isFinite(Date.parse(data.credential_expires_at))) throw new Error()

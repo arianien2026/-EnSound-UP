@@ -41,6 +41,9 @@ export function BuyerPanel({ client }: { client: BuyerClient }) {
     <p>完整版需連線驗證及使用。<br />Full Access requires an internet connection.</p>
     <p role="status" aria-live="polite">{msg[0]}<br />{msg[1]}</p>
     <label>Email<input type="email" autoComplete="email" value={email} onChange={e => setEmail(e.target.value)} /></label>
+    <p>已付款？輸入購買時的 Email 並要求啟用信，再用此瀏覽器開啟信中連結。<br />
+      Already paid? Enter your purchase email, request an access email, and open the link in this browser.</p>
+    <button type="button" disabled={state.busy || !email} onClick={() => void client.claimEmail(email)}>要求啟用信 / Request access email</button>
     <label>再次確認 Email / Confirm email<input type="email" autoComplete="off" value={confirmation} onChange={e => setConfirmation(e.target.value)} /></label>
     <button type="button" disabled={state.busy || !email || email !== confirmation} onClick={() => void client.createOrder(email, confirmation)}>建立訂單並寄驗證信 / Create order</button>
     {state.amount !== null && <p>後端訂單金額 / Order total: NT${state.amount}</p>}
@@ -48,7 +51,6 @@ export function BuyerPanel({ client }: { client: BuyerClient }) {
       <button type="button" disabled={state.busy || !state.emailVerified || state.orderStatus !== 'pending'} onClick={async () => {
         const data = await client.checkout(); if (data) submitCheckout(data, document, client.paymentMode)
       }}>{client.paymentMode === 'production' ? '綠界結帳 / ECPay checkout' : '綠界測試結帳 / ECPay Stage checkout'}</button></>}
-    <button type="button" disabled={state.busy || !email} onClick={() => void client.claimEmail(email)}>要求啟用信 / Request access email</button>
     <button type="button" disabled={state.busy} onClick={() => void client.revalidate()}>重新驗證此裝置 / Recheck this device</button>
     <p>付款返回頁面不會自動授權；啟用信需在 15 分鐘內使用。<br />Returning from checkout does not grant access. Use access email within 15 minutes.</p>
   </section>
