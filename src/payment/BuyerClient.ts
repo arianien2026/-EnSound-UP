@@ -29,6 +29,7 @@ export class BuyerClient {
   private listeners = new Set<() => void>()
   private revision = 0
   private booted = false
+  private checkingRevision: number | undefined
   private expiryTimer: ReturnType<typeof setTimeout> | undefined
   state: BuyerState = { full: false, busy: false, message: 'free', orderId: null,
     orderStatus: '', emailVerified: false, amount: null }
@@ -75,12 +76,12 @@ export class BuyerClient {
   private read(key: string) { try { return this.store.getItem(this.storageKey(key)) } catch { return null } }
   private write(key: string, value: string) { this.store.setItem(this.storageKey(key), value) }
   private remove(key: string) { try { this.store.removeItem(this.storageKey(key)) } catch { /* remain FREE */ } }
-  private async request(path: string, body?: unknown, headers?: Record<string, string>) {
+  private async request(path: string, body?: unknown, headers?: Record<string, string>, timeout = 10000) {
     // Native browser fetch must receive Window, not the BuyerClient instance.
     const response = await this.fetcher.call(globalThis, this.base + path, { method: body === undefined ? 'GET' : 'POST',
       cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer',
       headers: { ...(body === undefined ? {} : { 'Content-Type': 'application/json' }), ...headers },
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }), signal: AbortSignal.timeout(10000) })
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }), signal: AbortSignal.timeout(timeout) })
     if (!response.ok) throw new BuyerError(response.status)
     return response.json()
   }
@@ -103,6 +104,10 @@ export class BuyerClient {
     else await this.revalidate()
     if (this.state.orderId) await this.refreshOrder()
   }
+  revalidateInBackground() {
+    if (this.checkingRevision !== this.revision) return this.revalidate()
+  }
+
   async revalidate(explicit = false): Promise<void> {
     const rev = ++this.revision
     clearTimeout(this.expiryTimer)
@@ -117,9 +122,18 @@ export class BuyerClient {
     }
     this.update({ full: false, message: 'checking' }) // Never trust a persisted flag or a cached authorization.
     if (Date.parse(d.expiresAt) <= this.now()) { this.remove(DEVICE_KEY); this.update({ message: 'expired' }); return }
+    const headers = { Authorization: 'Bearer ' + d.credential, 'X-Device-Id': d.deviceId }
+    this.checkingRevision = rev
     try {
-      const data = await this.request('/access/status', undefined,
-        { Authorization: 'Bearer ' + d.credential, 'X-Device-Id': d.deviceId })
+      const data = await this.request('/access/status', undefined, headers).catch(async error => {
+        const retryable = error instanceof BuyerError ? [502, 503, 504].includes(error.status)
+          : error instanceof TypeError || error instanceof SyntaxError
+            || (error instanceof DOMException && error.name === 'TimeoutError')
+        if (!retryable) throw error
+        await new Promise(resolve => setTimeout(resolve, 500))
+        if (rev !== this.revision || this.read(DEVICE_KEY) !== saved) throw error
+        return this.request('/access/status', undefined, headers, 25000)
+      })
       if (rev !== this.revision) return
       if (this.read(DEVICE_KEY) !== saved) return this.revalidate(explicit)
       const expiry = Date.parse(data.credential_expires_at)
@@ -132,6 +146,8 @@ export class BuyerClient {
       if (this.read(DEVICE_KEY) !== saved) return this.revalidate(explicit)
       if (error instanceof BuyerError && [401, 403].includes(error.status)) this.remove(DEVICE_KEY)
       this.update({ full: false, message: error instanceof BuyerError && [401, 403].includes(error.status) ? 'denied' : 'unavailable' })
+    } finally {
+      if (this.checkingRevision === rev) this.checkingRevision = undefined
     }
   }
   async createOrder(email: string, confirmation: string) {

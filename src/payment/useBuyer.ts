@@ -20,7 +20,7 @@ export function useBuyer(enabled = true) {
     if (!enabled || !client) return
     const unsubscribe = client.subscribe(() => setFull(client.state.full))
     void client.start(initialClaim)
-    const check = () => { if (document.visibilityState !== 'hidden') { void client.revalidate(); void client.refreshOrder() } }
+    const check = () => { if (document.visibilityState !== 'hidden') { void client.revalidateInBackground(); void client.refreshOrder() } }
     const visibility = () => { if (document.visibilityState === 'hidden') client.suspend(); else check() }
     const offline = () => client.suspend()
     window.addEventListener('offline', offline); window.addEventListener('online', check)
