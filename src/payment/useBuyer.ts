@@ -3,9 +3,17 @@ import { BuyerClient } from './BuyerClient.js'
 import { initialClaim } from './bootstrap.js'
 export function useBuyer(enabled = true) {
   const [client] = useState(() => {
-    const api = import.meta.env.VITE_ENSOUND_API_BASE_URL
-    if (!api) return null
-    return new BuyerClient(api, window.localStorage, undefined, undefined, undefined, 'production')
+    const production = import.meta.env.MODE === 'production-site'
+    const configured = import.meta.env.VITE_ENSOUND_API_BASE_URL
+    const expected = production ? 'https://ensound-up-payment-prod.onrender.com' : 'https://ensound-up-dev.onrender.com'
+    const api = configured || expected
+    try {
+      const loopback = import.meta.env.DEV && !production && ['localhost', '127.0.0.1'].includes(new URL(api).hostname)
+      if (new URL(api).origin !== expected && !loopback) return null
+      return new BuyerClient(api, window.localStorage, undefined, undefined, undefined, production ? 'production' : 'stage')
+    } catch {
+      return null
+    }
   })
   const [full, setFull] = useState(false)
   useEffect(() => {

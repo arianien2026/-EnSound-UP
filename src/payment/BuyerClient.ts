@@ -1,7 +1,13 @@
 export const PRODUCT = 'ensound_up_web_full_access'
-export const STAGE = 'https://payment-stage.ecpay.com.tw/Cashier/AioCheckOut/V5'
-export const PRODUCTION = 'https://payment.ecpay.com.tw/Cashier/AioCheckOut/V5'
+declare const __ECPAY_STAGE_DESTINATION__: string | null
+declare const __ECPAY_PRODUCTION_DESTINATION__: string | null
+export const STAGE = __ECPAY_STAGE_DESTINATION__
+export const PRODUCTION = __ECPAY_PRODUCTION_DESTINATION__
 export type PaymentMode = 'stage' | 'production'
+export function isCheckoutDestination(value: unknown, mode: PaymentMode): value is string {
+  const approved = mode === 'production' ? PRODUCTION : mode === 'stage' ? STAGE : null
+  return approved !== null && value === approved
+}
 export const DEVICE_KEY = 'ensound-dev-device-v1'
 const ORDER_KEY = 'ensound-dev-pending-order-v1'
 const DEVICE_ID_KEY = 'ensound-dev-device-id-v1'
@@ -97,19 +103,25 @@ export class BuyerClient {
     else await this.revalidate()
     if (this.state.orderId) await this.refreshOrder()
   }
-  async revalidate(): Promise<void> {
+  async revalidate(explicit = false): Promise<void> {
     const rev = ++this.revision
     clearTimeout(this.expiryTimer)
     const saved = this.read(DEVICE_KEY)
     const d = this.device(saved)
+    if (!d) {
+      const previous = this.state.message
+      const message = ['device_missing', 'denied', 'expired', 'link_expired', 'device_limit', 'claim_sent'].includes(previous)
+        ? previous : explicit ? 'device_missing' : 'free'
+      this.update({ full: false, message })
+      return
+    }
     this.update({ full: false, message: 'checking' }) // Never trust a persisted flag or a cached authorization.
-    if (!d) { this.update({ message: 'free' }); return }
     if (Date.parse(d.expiresAt) <= this.now()) { this.remove(DEVICE_KEY); this.update({ message: 'expired' }); return }
     try {
       const data = await this.request('/access/status', undefined,
         { Authorization: 'Bearer ' + d.credential, 'X-Device-Id': d.deviceId })
       if (rev !== this.revision) return
-      if (this.read(DEVICE_KEY) !== saved) return this.revalidate()
+      if (this.read(DEVICE_KEY) !== saved) return this.revalidate(explicit)
       const expiry = Date.parse(data.credential_expires_at)
       if (data.status !== 'active' || data.product_code !== PRODUCT || !Number.isFinite(expiry) || expiry <= this.now()) throw new BuyerError(401)
       this.update({ full: true, message: 'active' })
@@ -117,7 +129,7 @@ export class BuyerClient {
       this.expiryTimer = setTimeout(() => { this.deny('expired') }, Math.min(expiry - this.now(), 2147483647))
     } catch (error) {
       if (rev !== this.revision) return
-      if (this.read(DEVICE_KEY) !== saved) return this.revalidate()
+      if (this.read(DEVICE_KEY) !== saved) return this.revalidate(explicit)
       if (error instanceof BuyerError && [401, 403].includes(error.status)) this.remove(DEVICE_KEY)
       this.update({ full: false, message: error instanceof BuyerError && [401, 403].includes(error.status) ? 'denied' : 'unavailable' })
     }
@@ -142,15 +154,15 @@ export class BuyerClient {
       const data = await this.request('/orders/' + this.state.orderId + '/status')
       if (typeof data.email_verified !== 'boolean' || !['pending', 'expired', 'paid', 'refund_pending', 'refunded', 'cancelled'].includes(data.status)) throw new Error()
       this.update({ emailVerified: data.email_verified, orderStatus: data.status,
-        ...(this.state.full ? {} : { message: data.status === 'paid' ? 'paid_claim' : data.email_verified && data.status === 'pending' ? 'ready_checkout' : data.status === 'pending' ? 'verify_email' : 'order_closed' }) })
-    } catch { this.update({ message: 'unavailable' }) }
+        ...(this.state.full || !['free', 'verify_email', 'ready_checkout', 'pending', 'paid_claim', 'order_closed'].includes(this.state.message) ? {} : { message: data.status === 'paid' ? 'paid_claim' : data.email_verified && data.status === 'pending' ? 'ready_checkout' : data.status === 'pending' ? 'verify_email' : 'order_closed' }) })
+    } catch { if (!this.state.full && ['free', 'verify_email', 'ready_checkout', 'pending', 'paid_claim', 'order_closed'].includes(this.state.message)) this.update({ message: 'unavailable' }) }
   }
   async checkout(): Promise<{ checkout_url: string; fields: Record<string, string> } | null> {
     if (this.state.busy || !this.state.orderId) return null
     this.update({ busy: true })
     try {
       const data = await this.request('/orders/' + this.state.orderId + '/checkout', {})
-      if (data.checkout_url !== (this.paymentMode === 'production' ? PRODUCTION : STAGE) || !data.fields || Object.values(data.fields).some(v => typeof v !== 'string') ||
+      if (!isCheckoutDestination(data.checkout_url, this.paymentMode) || !data.fields || Object.values(data.fields).some(v => typeof v !== 'string') ||
           data.fields.MerchantTradeNo === undefined || data.fields.CheckMacValue === undefined || 'HashKey' in data.fields || 'HashIV' in data.fields) throw new Error()
       // Checkout is only navigation; it never changes verified access.
       this.update({ message: 'pending' })
@@ -181,6 +193,6 @@ export class BuyerClient {
         error instanceof BuyerError && [400, 401, 403].includes(error.status) ? 'link_expired' : 'unavailable' })
     } finally { this.update({ busy: false }) }
   }
-  suspend() { this.deny('checking') }
+  suspend() { this.deny(this.device() || this.state.full ? 'checking' : this.state.message) }
   dispose() { ++this.revision; clearTimeout(this.expiryTimer) }
 }

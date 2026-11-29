@@ -37,7 +37,7 @@ jobs:
           VITE_POSTHOG_PROJECT_TOKEN: ${{ secrets.VITE_POSTHOG_PROJECT_TOKEN }}
           VITE_ENSOUND_API_BASE_URL: 'https://ensound-up-payment-prod.onrender.com'
           VITE_POSTHOG_HOST: ${{ secrets.VITE_POSTHOG_HOST }}
-        run: npm run build
+        run: npm run build -- --mode production-site
 
       - name: Setup Pages
         uses: actions/configure-pages@v5

@@ -1273,7 +1273,9 @@ function nextChallengeQuestion() {
               {t('付款方式', 'Payment')}
             </p>
             <p style={{ margin: '0 0 14px', fontSize: '0.92rem', lineHeight: 1.6 }}>
-              {t('線上付款由綠界科技提供。', 'Online payment is provided by ECPay.')}
+              {import.meta.env.MODE === 'production-site'
+                ? t('線上付款由綠界科技提供。', 'Online payment is provided by ECPay.')
+                : t('綠界測試付款。', 'ECPay test checkout.')}
             </p>
 
             <p style={{ margin: '0 0 5px', fontWeight: 700 }}>
@@ -1287,7 +1289,8 @@ function nextChallengeQuestion() {
             </p>
           </div>
 
-          {buyer.client && <BuyerPanel client={buyer.client} />}
+          {buyer.client ? <BuyerPanel client={buyer.client} /> :
+            <p role="status">{t('目前無法連接授權服務，請稍後重試。', 'Access service is unavailable. Please try again later.')}</p>}
           <p style={{ margin: 0, fontSize: '0.92rem' }}>
             {t('客服：', 'Support: ')}
             <a href="mailto:uptools.support@gmail.com">uptools.support@gmail.com</a>
@@ -3021,4 +3024,3 @@ if (chooseQuestion >= 5) {
     </main>
   )
 }
-

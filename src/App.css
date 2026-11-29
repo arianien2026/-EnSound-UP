@@ -16,6 +16,25 @@ body {
   min-height: 100vh;
 }
 
+.development-build-bar {
+  position: fixed;
+  z-index: 1000;
+  top: 0;
+  left: 0;
+  width: 100%;
+  padding: 7px 12px;
+  background: #e9f7f3;
+  border-bottom: 1px solid #a9d8cc;
+  color: #155c52;
+  font-size: 13px;
+  font-weight: 700;
+  text-align: center;
+}
+
+.development-build-bar + .app-shell {
+  padding-top: 60px;
+}
+
 button,
 textarea {
   font: inherit;
