@@ -16,6 +16,8 @@ const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-
 export type StorageLike = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>
 export type BuyerState = { full: boolean; busy: boolean; message: string; orderId: string | null;
   orderStatus: string; emailVerified: boolean; amount: number | null }
+export type DeviceCheck = { attempted: boolean; result: 'storage_unavailable' | 'device_missing' |
+  'device_malformed' | 'expired' | 'denied' | 'unavailable' | 'active' | 'interrupted' }
 type Device = { deviceId: string; credential: string; expiresAt: string }
 export class BuyerError extends Error { constructor(public status: number) { super('Buyer request unavailable') } }
 export function consumeClaim(location: Pick<Location, 'hash' | 'pathname' | 'search'>,
@@ -88,7 +90,8 @@ export class BuyerClient {
   private device(saved = this.read(DEVICE_KEY)): Device | null {
     try {
       const d = JSON.parse(saved || 'null')
-      return d && uuidPattern.test(d.deviceId) && tokenPattern.test(d.credential) &&
+      return d && typeof d.deviceId === 'string' && typeof d.credential === 'string' &&
+        typeof d.expiresAt === 'string' && uuidPattern.test(d.deviceId) && tokenPattern.test(d.credential) &&
         Number.isFinite(Date.parse(d.expiresAt)) ? d : null
     } catch { return null }
   }
@@ -108,20 +111,26 @@ export class BuyerClient {
     if (this.checkingRevision !== this.revision) return this.revalidate()
   }
 
-  async revalidate(explicit = false): Promise<void> {
+  async revalidate(explicit = false): Promise<DeviceCheck> {
     const rev = ++this.revision
     clearTimeout(this.expiryTimer)
-    const saved = this.read(DEVICE_KEY)
+    let saved: string | null
+    try { saved = this.store.getItem(this.storageKey(DEVICE_KEY)) }
+    catch {
+      this.update({ full: false, message: 'storage_unavailable' })
+      return { attempted: false, result: 'storage_unavailable' }
+    }
     const d = this.device(saved)
     if (!d) {
       const previous = this.state.message
       const message = ['device_missing', 'denied', 'expired', 'link_expired', 'device_limit', 'claim_sent'].includes(previous)
         ? previous : explicit ? 'device_missing' : 'free'
-      this.update({ full: false, message })
-      return
+      const result = saved === null ? 'device_missing' : 'device_malformed'
+      this.update({ full: false, message: explicit && result === 'device_malformed' ? result : message })
+      return { attempted: false, result }
     }
     this.update({ full: false, message: 'checking' }) // Never trust a persisted flag or a cached authorization.
-    if (Date.parse(d.expiresAt) <= this.now()) { this.remove(DEVICE_KEY); this.update({ message: 'expired' }); return }
+    if (Date.parse(d.expiresAt) <= this.now()) { this.remove(DEVICE_KEY); this.update({ message: 'expired' }); return { attempted: false, result: 'expired' } }
     const headers = { Authorization: 'Bearer ' + d.credential, 'X-Device-Id': d.deviceId }
     this.checkingRevision = rev
     try {
@@ -134,18 +143,21 @@ export class BuyerClient {
         if (rev !== this.revision || this.read(DEVICE_KEY) !== saved) throw error
         return this.request('/access/status', undefined, headers, 25000)
       })
-      if (rev !== this.revision) return
-      if (this.read(DEVICE_KEY) !== saved) return this.revalidate(explicit)
+      if (rev !== this.revision) return { attempted: true, result: 'interrupted' }
+      if (this.read(DEVICE_KEY) !== saved) return { ...await this.revalidate(explicit), attempted: true }
       const expiry = Date.parse(data.credential_expires_at)
       if (data.status !== 'active' || data.product_code !== PRODUCT || !Number.isFinite(expiry) || expiry <= this.now()) throw new BuyerError(401)
       this.update({ full: true, message: 'active' })
       clearTimeout(this.expiryTimer)
       this.expiryTimer = setTimeout(() => { this.deny('expired') }, Math.min(expiry - this.now(), 2147483647))
+      return { attempted: true, result: 'active' }
     } catch (error) {
-      if (rev !== this.revision) return
-      if (this.read(DEVICE_KEY) !== saved) return this.revalidate(explicit)
+      if (rev !== this.revision) return { attempted: true, result: 'interrupted' }
+      if (this.read(DEVICE_KEY) !== saved) return { ...await this.revalidate(explicit), attempted: true }
       if (error instanceof BuyerError && [401, 403].includes(error.status)) this.remove(DEVICE_KEY)
-      this.update({ full: false, message: error instanceof BuyerError && [401, 403].includes(error.status) ? 'denied' : 'unavailable' })
+      const result = error instanceof BuyerError && [401, 403].includes(error.status) ? 'denied' : 'unavailable'
+      this.update({ full: false, message: result })
+      return { attempted: true, result }
     } finally {
       if (this.checkingRevision === rev) this.checkingRevision = undefined
     }

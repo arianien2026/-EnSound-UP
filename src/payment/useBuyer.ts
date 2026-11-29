@@ -10,7 +10,11 @@ export function useBuyer(enabled = true) {
     try {
       const loopback = import.meta.env.DEV && !production && ['localhost', '127.0.0.1'].includes(new URL(api).hostname)
       if (new URL(api).origin !== expected && !loopback) return null
-      return new BuyerClient(api, window.localStorage, undefined, undefined, undefined, production ? 'production' : 'stage')
+      return new BuyerClient(api, {
+        getItem: key => window.localStorage.getItem(key),
+        setItem: (key, value) => window.localStorage.setItem(key, value),
+        removeItem: key => window.localStorage.removeItem(key),
+      }, undefined, undefined, undefined, production ? 'production' : 'stage')
     } catch {
       return null
     }

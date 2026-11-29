@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react'
-import { BuyerClient, isCheckoutDestination, type PaymentMode } from './BuyerClient.js'
+import { BuyerClient, isCheckoutDestination, type DeviceCheck, type PaymentMode } from './BuyerClient.js'
 export const messages: Record<string, [string, string]> = {
   free: ['目前使用免費版。已購買者可要求啟用信。', 'Free access. Already purchased? Request an access email.'],
   device_missing: ['此瀏覽器沒有可驗證的裝置憑證。已付款者可用原購買信箱要求啟用信。', 'No device credential was found in this browser. Already paid? Request an access email using your purchase email.'],
+  storage_unavailable: ['無法讀取此瀏覽器的網站儲存空間。', 'This browser’s site storage is unavailable.'],
+  device_malformed: ['此瀏覽器的裝置憑證格式不正確。', 'The stored device credential is malformed.'],
   checking: ['正在驗證使用權，暫以免費版使用。', 'Checking access; Free remains available.'],
   verify_email: ['請開啟驗證信，再返回此頁確認 Email。', 'Open your verification email, then check again here.'],
   ready_checkout: ['Email 已驗證，可前往綠界測試結帳。', 'Email verified. ECPay Stage checkout is available.'],
@@ -31,6 +33,15 @@ export function submitCheckout(data: { checkout_url: string; fields: Record<stri
 }
 export function BuyerPanel({ client }: { client: BuyerClient }) {
   const [state, setState] = useState(client.state)
+  const [recheck, setRecheck] = useState<{ number: number; result?: DeviceCheck }>()
+  const recheckDevice = async () => {
+    const number = (recheck?.number ?? 0) + 1
+    setCheckoutError(false)
+    setRecheck({ number })
+    await new Promise(resolve => setTimeout(resolve, 150))
+    const result = await client.revalidate(true)
+    setRecheck({ number, result })
+  }
   const [checkoutError, setCheckoutError] = useState(false)
   const [email, setEmail] = useState(''); const [confirmation, setConfirmation] = useState('')
   useEffect(() => { setState(client.state); return client.subscribe(() => setState(client.state)) }, [client])
@@ -58,7 +69,21 @@ export function BuyerPanel({ client }: { client: BuyerClient }) {
           catch { setCheckoutError(true) }
         }
       }}>{client.paymentMode === 'production' ? '綠界結帳 / ECPay checkout' : '綠界測試結帳 / ECPay Stage checkout'}</button></>}
-    <button type="button" disabled={state.busy} onClick={() => { setCheckoutError(false); void client.revalidate(true) }}>重新驗證此裝置 / Recheck this device</button>
+    <button type="button" disabled={state.busy || Boolean(recheck && !recheck.result)} onClick={() => void recheckDevice()}>
+      {recheck && !recheck.result ? '正在重新驗證… / Rechecking…' : '重新驗證此裝置 / Recheck this device'}
+    </button>
+    <div aria-live="polite" aria-atomic="true">
+      {recheck && <p>
+        裝置重查 #{recheck.number} / Device recheck #{recheck.number}<br />
+        {!recheck.result ? '正在驗證… / Checking…' : <>
+          {recheck.result.attempted ? '已嘗試連線驗證。 / Backend check attempted.' : '未發送後端請求。 / No backend request.'}<br />
+          {recheck.result.result === 'interrupted' ? '驗證已中斷，請再試一次。 / Check interrupted. Please try again.'
+            : recheck.result.result === 'unavailable'
+              ? '暫時無法取得後端驗證結果，請稍後再試。 / Temporary connection or verification failure. Please try again.'
+              : messages[recheck.result.result].join(' / ')}
+        </>}
+      </p>}
+    </div>
     <p>付款返回頁面不會自動授權；啟用信需在 15 分鐘內使用。<br />Returning from checkout does not grant access. Use access email within 15 minutes.</p>
   </section>
 }
