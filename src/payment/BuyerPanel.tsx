@@ -76,6 +76,8 @@ export function BuyerPanel({ client }: { client: BuyerClient }) {
       {recheck && <p>
         裝置重查 #{recheck.number} / Device recheck #{recheck.number}<br />
         {!recheck.result ? '正在驗證… / Checking…' : <>
+          {recheck.result.storageHistory === 'stored' && <>此瀏覽器曾確認儲存憑證。 / This browser previously confirmed saving a credential.<br /></>}
+          {recheck.result.storageHistory === 'removed_after_denial' && <>先前的憑證在後端拒絕後已移除。 / A previous credential was removed after backend rejection.<br /></>}
           {recheck.result.attempted ? '已嘗試連線驗證。 / Backend check attempted.' : '未發送後端請求。 / No backend request.'}<br />
           {recheck.result.result === 'interrupted' ? '驗證已中斷，請再試一次。 / Check interrupted. Please try again.'
             : recheck.result.result === 'unavailable'

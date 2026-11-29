@@ -10,13 +10,14 @@ export function isCheckoutDestination(value: unknown, mode: PaymentMode): value 
 }
 export const DEVICE_KEY = 'ensound-dev-device-v1'
 const ORDER_KEY = 'ensound-dev-pending-order-v1'
+const DEVICE_HISTORY_KEY = 'ensound-device-storage-history-v1'
 const DEVICE_ID_KEY = 'ensound-dev-device-id-v1'
 const tokenPattern = /^[A-Za-z0-9_-]{43}$/
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 export type StorageLike = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>
 export type BuyerState = { full: boolean; busy: boolean; message: string; orderId: string | null;
   orderStatus: string; emailVerified: boolean; amount: number | null }
-export type DeviceCheck = { attempted: boolean; result: 'storage_unavailable' | 'device_missing' |
+export type DeviceCheck = { attempted: boolean; storageHistory?: 'stored' | 'removed_after_denial'; result: 'storage_unavailable' | 'device_missing' |
   'device_malformed' | 'expired' | 'denied' | 'unavailable' | 'active' | 'interrupted' }
 type Device = { deviceId: string; credential: string; expiresAt: string }
 export class BuyerError extends Error { constructor(public status: number) { super('Buyer request unavailable') } }
@@ -78,6 +79,9 @@ export class BuyerClient {
   private read(key: string) { try { return this.store.getItem(this.storageKey(key)) } catch { return null } }
   private write(key: string, value: string) { this.store.setItem(this.storageKey(key), value) }
   private remove(key: string) { try { this.store.removeItem(this.storageKey(key)) } catch { /* remain FREE */ } }
+  private rememberDeviceStorage(event: 'stored' | 'removed_after_denial') {
+    try { this.write(DEVICE_HISTORY_KEY, event) } catch { /* optional diagnostic */ }
+  }
   private async request(path: string, body?: unknown, headers?: Record<string, string>, timeout = 10000) {
     // Native browser fetch must receive Window, not the BuyerClient instance.
     const response = await this.fetcher.call(globalThis, this.base + path, { method: body === undefined ? 'GET' : 'POST',
@@ -127,10 +131,12 @@ export class BuyerClient {
         ? previous : explicit ? 'device_missing' : 'free'
       const result = saved === null ? 'device_missing' : 'device_malformed'
       this.update({ full: false, message: explicit && result === 'device_malformed' ? result : message })
-      return { attempted: false, result }
+      const history = explicit ? this.read(DEVICE_HISTORY_KEY) : null
+      return { attempted: false, result,
+        ...(history === 'stored' || history === 'removed_after_denial' ? { storageHistory: history } : {}) }
     }
     this.update({ full: false, message: 'checking' }) // Never trust a persisted flag or a cached authorization.
-    if (Date.parse(d.expiresAt) <= this.now()) { this.remove(DEVICE_KEY); this.update({ message: 'expired' }); return { attempted: false, result: 'expired' } }
+    if (Date.parse(d.expiresAt) <= this.now()) { this.update({ message: 'expired' }); return { attempted: false, result: 'expired' } }
     const headers = { Authorization: 'Bearer ' + d.credential, 'X-Device-Id': d.deviceId }
     this.checkingRevision = rev
     try {
@@ -146,7 +152,7 @@ export class BuyerClient {
       if (rev !== this.revision) return { attempted: true, result: 'interrupted' }
       if (this.read(DEVICE_KEY) !== saved) return { ...await this.revalidate(explicit), attempted: true }
       const expiry = Date.parse(data.credential_expires_at)
-      if (data.status !== 'active' || data.product_code !== PRODUCT || !Number.isFinite(expiry) || expiry <= this.now()) throw new BuyerError(401)
+      if (data.status !== 'active' || data.product_code !== PRODUCT || !Number.isFinite(expiry) || expiry <= this.now()) throw new Error('Unexpected access response')
       this.update({ full: true, message: 'active' })
       clearTimeout(this.expiryTimer)
       this.expiryTimer = setTimeout(() => { this.deny('expired') }, Math.min(expiry - this.now(), 2147483647))
@@ -154,7 +160,12 @@ export class BuyerClient {
     } catch (error) {
       if (rev !== this.revision) return { attempted: true, result: 'interrupted' }
       if (this.read(DEVICE_KEY) !== saved) return { ...await this.revalidate(explicit), attempted: true }
-      if (error instanceof BuyerError && [401, 403].includes(error.status)) this.remove(DEVICE_KEY)
+      if (error instanceof BuyerError && [401, 403].includes(error.status)) {
+        this.remove(DEVICE_KEY)
+        try {
+          if (this.store.getItem(this.storageKey(DEVICE_KEY)) === null) this.rememberDeviceStorage('removed_after_denial')
+        } catch { /* removal could not be confirmed */ }
+      }
       const result = error instanceof BuyerError && [401, 403].includes(error.status) ? 'denied' : 'unavailable'
       this.update({ full: false, message: result })
       return { attempted: true, result }
@@ -210,10 +221,19 @@ export class BuyerClient {
     this.update({ busy: true })
     try {
       let deviceId = this.device()?.deviceId ?? this.read(DEVICE_ID_KEY)
-      if (!deviceId || !uuidPattern.test(deviceId)) { deviceId = this.newId(); this.write(DEVICE_ID_KEY, deviceId) }
+      if (!deviceId || !uuidPattern.test(deviceId)) deviceId = this.newId()
+      this.write(DEVICE_ID_KEY, deviceId)
       const data = await this.request('/access/devices', { claim_session: proof, device_id: deviceId })
       if (!tokenPattern.test(data.device_credential) || Date.parse(data.credential_expires_at) <= this.now() || !Number.isFinite(Date.parse(data.credential_expires_at))) throw new Error()
-      this.write(DEVICE_KEY, JSON.stringify({ deviceId, credential: data.device_credential, expiresAt: data.credential_expires_at }))
+      const saved = JSON.stringify({ deviceId, credential: data.device_credential, expiresAt: data.credential_expires_at })
+      try {
+        this.write(DEVICE_KEY, saved)
+        if (this.store.getItem(this.storageKey(DEVICE_KEY)) !== saved) throw new Error('Device storage write not confirmed')
+      } catch {
+        this.update({ full: false, message: 'storage_unavailable' })
+        return
+      }
+      this.rememberDeviceStorage('stored')
       await this.revalidate()
       if (this.state.full) { this.remove(ORDER_KEY); this.update({ orderId: null, orderStatus: '', amount: null }) }
     } catch (error) {
