@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { BuyerClient } from './BuyerClient.js'
+import { BuyerClient, type AccessPresentation } from './BuyerClient.js'
 import { initialClaim } from './bootstrap.js'
 export function useBuyer(enabled = true) {
   const [client] = useState(() => {
@@ -19,10 +19,10 @@ export function useBuyer(enabled = true) {
       return null
     }
   })
-  const [full, setFull] = useState(false)
+  const [authorization, setAuthorization] = useState<AccessPresentation>(() => client?.state.authorization ?? 'free')
   useEffect(() => {
     if (!enabled || !client) return
-    const unsubscribe = client.subscribe(() => setFull(client.state.full))
+    const unsubscribe = client.subscribe(() => setAuthorization(client.state.authorization))
     void client.start(initialClaim)
     const check = () => { if (document.visibilityState !== 'hidden') { void client.revalidateInBackground(); void client.refreshOrder() } }
     const visibility = () => { if (document.visibilityState === 'hidden') client.suspend(); else check() }
@@ -32,5 +32,5 @@ export function useBuyer(enabled = true) {
     const timer = window.setInterval(check, 60000)
     return () => { unsubscribe(); window.clearInterval(timer); window.removeEventListener('offline', offline); window.removeEventListener('online', check); window.removeEventListener('focus', check); document.removeEventListener('visibilitychange', visibility) }
   }, [client, enabled])
-  return { client, full }
+  return { client, authorization, full: authorization === 'full' }
 }

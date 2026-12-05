@@ -47,7 +47,11 @@ export function BuyerPanel({ client }: { client: BuyerClient }) {
   const [checkoutError, setCheckoutError] = useState(false)
   const [email, setEmail] = useState(''); const [confirmation, setConfirmation] = useState('')
   useEffect(() => { setState(client.state); return client.subscribe(() => setState(client.state)) }, [client])
-  const msg = checkoutError ? messages.unavailable : client.paymentMode === 'production' && state.message === 'ready_checkout'
+  const msg = state.authorization === 'verifying'
+    ? ['正在驗證完整版授權… 首次連線可能需要較長時間，請稍候。', 'Verifying Full Access… The first connection may take longer. Please wait.']
+    : state.authorization === 'unavailable'
+      ? ['暫時無法驗證授權。請稍後重試，連線失敗不代表付費資格已取消。', 'Authorization temporarily unavailable. Please try again later. A connection failure does not mean your paid access has been revoked.']
+      : checkoutError ? messages.unavailable : client.paymentMode === 'production' && state.message === 'ready_checkout'
     ? ['Email 已驗證，可前往綠界結帳。', 'Email verified. ECPay checkout is available.']
     : messages[state.message] || messages.unavailable
   return <section className="buyer-panel" aria-label="購買與啟用 / Purchase and access">

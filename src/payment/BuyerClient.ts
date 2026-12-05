@@ -20,7 +20,8 @@ const DEVICE_ID_KEY = 'ensound-dev-device-id-v1'
 const tokenPattern = /^[A-Za-z0-9_-]{43}$/
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 export type StorageLike = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>
-export type BuyerState = { full: boolean; busy: boolean; message: string; orderId: string | null;
+export type AccessPresentation = 'free' | 'verifying' | 'full' | 'unavailable'
+export type BuyerState = { full: boolean; authorization: AccessPresentation; busy: boolean; message: string; orderId: string | null;
   orderStatus: string; emailVerified: boolean; amount: number | null }
 export type DeviceCheck = { attempted: boolean; storageHistory?: 'stored' | 'removed_after_denial'; result: 'storage_unavailable' | 'device_missing' |
   'device_malformed' | 'expired' | 'denied' | 'unavailable' | 'active' | 'interrupted' }
@@ -40,7 +41,7 @@ export class BuyerClient {
   private unsavedClaimCode?: ClaimCode
   private checkingRevision: number | undefined
   private expiryTimer: ReturnType<typeof setTimeout> | undefined
-  state: BuyerState = { full: false, busy: false, message: 'free', orderId: null,
+  state: BuyerState = { full: false, authorization: 'free', busy: false, message: 'free', orderId: null,
     orderStatus: '', emailVerified: false, amount: null }
   constructor(private base: string, private store: StorageLike,
     private fetcher: typeof fetch = fetch, private now = () => Date.now(),
@@ -53,6 +54,7 @@ export class BuyerClient {
     if (!(paymentMode === 'stage' ? development : paymentMode === 'production' && production) ||
         u.pathname !== '/' || u.search || u.hash || u.username || u.password) throw new Error('Invalid payment API')
     this.base = u.origin
+    if (this.hasVerifiableDevice()) this.state.authorization = 'verifying'
     const orderId = this.read(ORDER_KEY)
     if (orderId && uuidPattern.test(orderId)) this.state.orderId = orderId
   }
@@ -129,10 +131,14 @@ export class BuyerClient {
         Number.isFinite(Date.parse(d.expiresAt)) ? d : null
     } catch { return null }
   }
-  private deny(message: string) {
+  private hasVerifiableDevice() {
+    const device = this.device()
+    return device !== null && Date.parse(device.expiresAt) > this.now()
+  }
+  private deny(message: string, authorization: AccessPresentation = 'free') {
     ++this.revision
     clearTimeout(this.expiryTimer)
-    this.update({ full: false, message })
+    this.update({ full: false, authorization, message })
   }
   async start(claim: string | null = null) {
     if (this.booted) return
@@ -151,7 +157,7 @@ export class BuyerClient {
     let saved: string | null
     try { saved = this.store.getItem(this.storageKey(DEVICE_KEY)) }
     catch {
-      this.update({ full: false, message: 'storage_unavailable' })
+      this.update({ full: false, authorization: 'free', message: 'storage_unavailable' })
       return { attempted: false, result: 'storage_unavailable' }
     }
     const d = this.device(saved)
@@ -160,13 +166,13 @@ export class BuyerClient {
       const message = ['device_missing', 'denied', 'expired', 'link_expired', 'device_limit', 'claim_sent'].includes(previous)
         ? previous : explicit ? 'device_missing' : 'free'
       const result = saved === null ? 'device_missing' : 'device_malformed'
-      this.update({ full: false, message: explicit && result === 'device_malformed' ? result : message })
+      this.update({ full: false, authorization: 'free', message: explicit && result === 'device_malformed' ? result : message })
       const history = explicit ? this.read(DEVICE_HISTORY_KEY) : null
       return { attempted: false, result,
         ...(history === 'stored' || history === 'removed_after_denial' ? { storageHistory: history } : {}) }
     }
-    this.update({ full: false, message: 'checking' }) // Never trust a persisted flag or a cached authorization.
-    if (Date.parse(d.expiresAt) <= this.now()) { this.update({ message: 'expired' }); return { attempted: false, result: 'expired' } }
+    this.update({ full: false, authorization: 'verifying', message: 'checking' }) // Never trust a persisted flag or a cached authorization.
+    if (Date.parse(d.expiresAt) <= this.now()) { this.update({ authorization: 'free', message: 'expired' }); return { attempted: false, result: 'expired' } }
     const headers = { Authorization: 'Bearer ' + d.credential, 'X-Device-Id': d.deviceId }
     this.checkingRevision = rev
     try {
@@ -183,7 +189,7 @@ export class BuyerClient {
       if (this.read(DEVICE_KEY) !== saved) return { ...await this.revalidate(explicit), attempted: true }
       const expiry = Date.parse(data.credential_expires_at)
       if (data.status !== 'active' || data.product_code !== PRODUCT || !Number.isFinite(expiry) || expiry <= this.now()) throw new Error('Unexpected access response')
-      this.update({ full: true, message: 'active' })
+      this.update({ full: true, authorization: 'full', message: 'active' })
       clearTimeout(this.expiryTimer)
       this.expiryTimer = setTimeout(() => { this.deny('expired') }, Math.min(expiry - this.now(), 2147483647))
       return { attempted: true, result: 'active' }
@@ -200,7 +206,7 @@ export class BuyerClient {
         } catch { /* removal could not be confirmed */ }
       }
       const result = error instanceof BuyerError && [401, 403].includes(error.status) ? 'denied' : 'unavailable'
-      this.update({ full: false, message: result })
+      this.update({ full: false, authorization: result === 'denied' ? 'free' : 'unavailable', message: result })
       return { attempted: true, result }
     } finally {
       if (this.checkingRevision === rev) this.checkingRevision = undefined
@@ -295,7 +301,7 @@ export class BuyerClient {
       this.recordClaim('response_received')
       const saved = JSON.stringify({ deviceId, credential: data.device_credential, expiresAt: data.credential_expires_at })
       if (!this.writeClaimCredential(saved)) {
-        this.update({ full: false, message: 'storage_unavailable' })
+        this.update({ full: false, authorization: 'free', message: 'storage_unavailable' })
         return
       }
       this.rememberDeviceStorage('stored')
@@ -306,6 +312,9 @@ export class BuyerClient {
         error instanceof BuyerError && [400, 401, 403].includes(error.status) ? 'link_expired' : 'unavailable' })
     } finally { this.update({ busy: false }) }
   }
-  suspend() { this.deny(this.device() || this.state.full ? 'checking' : this.state.message) }
+  suspend() {
+    if (this.hasVerifiableDevice()) this.deny('checking', 'unavailable')
+    else this.deny(this.state.message)
+  }
   dispose() { ++this.revision; clearTimeout(this.expiryTimer) }
 }

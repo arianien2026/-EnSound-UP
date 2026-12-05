@@ -316,6 +316,7 @@ const FREE_USAGE_KEY = 'ensound-free-usage'
 export default function App() {
 const buyer = useBuyer()
 const isFull = buyer.full
+const authorizationOnHold = buyer.authorization === 'verifying' || buyer.authorization === 'unavailable'
 type PaywallReason = 'repeat' | 'questions' | null
 
 const [paywallReason, setPaywallReason] = useState<PaywallReason>(null)
@@ -413,7 +414,11 @@ const [paywallReason, setPaywallReason] = useState<PaywallReason>(null)
     window.localStorage.setItem('ensound-ui-lang', lang)
   }
 
+  const accessActionLabel = isFull ? t('管理完整版', 'Manage Full Access')
+    : authorizationOnHold ? t('購買與啟用', 'Purchase and access') : t('解鎖完整版', 'Unlock Full')
+
   function tryUseRepeat() {
+    if (authorizationOnHold) return false
     if (isFull) return true
 
     if (freeUsage.repeat >= FREE_TRIAL_LIMIT) {
@@ -428,13 +433,16 @@ const [paywallReason, setPaywallReason] = useState<PaywallReason>(null)
     return true
   }
 
-  function tryUseQuestion() {
-    if (isFull) return true
+  function canUseQuestion() {
+    if (authorizationOnHold) return false
+    if (isFull || !(freeUsage.questions >= FREE_TRIAL_LIMIT)) return true
+    setPaywallReason('questions')
+    return false
+  }
 
-    if (freeUsage.questions >= FREE_TRIAL_LIMIT) {
-      setPaywallReason('questions')
-      return false
-    }
+  function tryUseQuestion() {
+    if (!canUseQuestion()) return false
+    if (isFull) return true
 
     setFreeUsage((current) => ({
       ...current,
@@ -444,7 +452,7 @@ const [paywallReason, setPaywallReason] = useState<PaywallReason>(null)
   }
 
 function renderPaywall() {
-  if (!paywallReason) return null
+  if (!paywallReason || authorizationOnHold) return null
 
   return (
     <div className="paywall-card">
@@ -476,7 +484,7 @@ function renderPaywall() {
             setShowProductInfo(true)
           }}
         >
-          {isFull ? t('管理完整版', 'Manage Full Access') : t('解鎖完整版', 'Unlock Full')}
+          {accessActionLabel}
         </button>
 
         <button
@@ -863,10 +871,7 @@ if (!tryUseRepeat()) return
 
 
 function startChallenge() {
-  if (!isFull && freeUsage.questions >= FREE_TRIAL_LIMIT) {
-    setPaywallReason('questions')
-    return
-  }
+  if (!canUseQuestion()) return
 
   posthog.capture('practice_started', {
     mode: 'guided',
@@ -893,15 +898,13 @@ function answerChallenge(side: 'left' | 'right') {
   }
 }
 function nextChallengeQuestion() {
+  if (authorizationOnHold) return
   if (challengeQuestion >= 5) {
     setContrastPhase('result')
     return
   }
 
-  if (!isFull && freeUsage.questions >= FREE_TRIAL_LIMIT) {
-    setPaywallReason('questions')
-    return
-  }
+  if (!canUseQuestion()) return
 
   const next = challengeQuestion + 1
   setChallengeQuestion(next)
@@ -1017,7 +1020,7 @@ function nextChallengeQuestion() {
                     className="upgrade-full-button"
                     onClick={() => setShowProductInfo(true)}
                   >
-                    {isFull ? t('管理完整版', 'Manage Full Access') : t('解鎖完整版', 'Unlock Full')}
+                    {accessActionLabel}
                   </button>
                   <a href="https://forms.gle/saW24XFSynYDiFW59" target="_blank" rel="noreferrer">
                     {t('意見回饋','Feedback')}
@@ -1427,9 +1430,21 @@ function nextChallengeQuestion() {
   function MainNav({ active }: { active: 'sentence' | 'vowel' | 'vowelBasics' | 'consonant' | 'consonantTest' | 'guided' | 'choose2' | 'lab' | 'level2' }) {
     return (
     <>
-    <div className={`access-summary ${isFull ? 'access-summary-full' : ''}`}>
-      <strong>{isFull ? '完整版 / FULL ACCESS' : '免費版 / FREE'}</strong>
-      {isFull ? <span>完整版已啟用 / Full Access active</span> : <>
+    <div aria-live="polite" className={`access-summary ${isFull ? 'access-summary-full' : ''}`}>
+      {buyer.authorization === 'verifying' ? <>
+        <strong>正在驗證完整版授權… / Verifying Full Access…</strong>
+        <span>首次連線可能需要較長時間，請稍候。 / The first connection may take longer. Please wait.</span>
+      </> : buyer.authorization === 'unavailable' ? <>
+        <strong>暫時無法驗證授權 / Authorization temporarily unavailable</strong>
+        <span>請稍後重試，連線失敗不代表付費資格已取消。 / Please try again later. A connection failure does not mean your paid access has been revoked.</span>
+        <button type="button" className="mode-button" onClick={() => void buyer.client?.revalidate(true)}>
+          重新驗證此裝置 / Recheck this device
+        </button>
+      </> : isFull ? <>
+        <strong>完整版 / FULL ACCESS</strong>
+        <span>完整版已啟用 / Full Access activated.</span>
+      </> : <>
+        <strong>免費版 / FREE</strong>
         <span>剩餘試做額度 / Remaining free attempts</span>
         <span>題目 / Questions {Math.max(0, FREE_TRIAL_LIMIT - freeUsage.questions)}/{FREE_TRIAL_LIMIT}</span>
         <span>重複播放 / Repeat {Math.max(0, FREE_TRIAL_LIMIT - freeUsage.repeat)}/{FREE_TRIAL_LIMIT}</span>
@@ -1625,7 +1640,7 @@ function nextChallengeQuestion() {
                     className="upgrade-full-button"
                     onClick={() => setShowProductInfo(true)}
                   >
-                    {isFull ? t('管理完整版', 'Manage Full Access') : t('解鎖完整版', 'Unlock Full')}
+                    {accessActionLabel}
                   </button>
                   <a href="https://forms.gle/saW24XFSynYDiFW59" target="_blank" rel="noreferrer">
                     {t('意見回饋','Feedback')}
@@ -1750,10 +1765,7 @@ function nextChallengeQuestion() {
                 }}>{chooseLooping?t('■ 停止循環','■ Stop Loop'):freeStage===2?t('∞ 4 音循環','∞ 4-Sound Loop'):t('∞ A/B 循環','∞ A/B Loop')}</button>
               </div>
 <button className="start-challenge-button" onClick={()=>{
-  if (!isFull && freeUsage.questions >= FREE_TRIAL_LIMIT) {
-    setPaywallReason('questions')
-    return
-  }
+  if (!canUseQuestion()) return
 
   stopChooseLoop()
   setChooseQuestion(0)
@@ -1795,6 +1807,7 @@ function nextChallengeQuestion() {
                if (answered) {
   speakChoose(item.word)
 } else {
+  if (authorizationOnHold) return
   if (!tryUseQuestion()) {
     setChoosePhase('compare')
     return
@@ -1809,8 +1822,8 @@ function nextChallengeQuestion() {
                 }}>/{item.vowel}/{answered?' 🔊':''}</button>
               })}</div>
               {chooseAnswer!==null&&<div className={`challenge-feedback ${chooseAnswer===chooseTarget?'correct':'wrong'}`}><strong>{chooseAnswer===chooseTarget?t('✓ 正確！','✓ Correct!'):t('✕ 再試一次','✕ Not quite')}</strong><p>{t('正確發音：','The sound was')} /{items[chooseTarget].vowel}/</p><small>{t('點選任一答案即可再次聆聽比較。','Tap either answer to compare the sounds.')}</small><button className="next-question-button challenge-action-button" onClick={()=>{
-if (chooseQuestion < 5 && !isFull && freeUsage.questions >= FREE_TRIAL_LIMIT) {
-  setPaywallReason('questions')
+if (authorizationOnHold) return
+if (chooseQuestion < 5 && !canUseQuestion()) {
   setChoosePhase('compare')
   return
 }
@@ -1830,7 +1843,7 @@ if (chooseQuestion >= 5) {
             </div>
           })()}
 
-          {lib && choosePhase==='result'&&<div className="level-result"><p className="eyebrow">{t('練習完成','Practice complete')}</p><h1>{chooseScore} / 6</h1><div className="result-actions"><button className="challenge-action-button" onClick={()=>setChoosePhase('compare')}>{t('← 再比較一次','← Compare again')}</button><button className="challenge-action-button" onClick={()=>{if (!isFull && freeUsage.questions >= FREE_TRIAL_LIMIT) {setPaywallReason('questions');return} setChooseQuestion(0);setChooseScore(0);setChooseAnswer(null);setChooseHasListened(false);setChooseTarget(Math.random()<.5?0:1);setChoosePhase('challenge')}}>{t('重新挑戰','Retry Challenge')}</button></div>{paywallReason === 'questions' && renderPaywall()}</div>}
+          {lib && choosePhase==='result'&&<div className="level-result"><p className="eyebrow">{t('練習完成','Practice complete')}</p><h1>{chooseScore} / 6</h1><div className="result-actions"><button className="challenge-action-button" onClick={()=>setChoosePhase('compare')}>{t('← 再比較一次','← Compare again')}</button><button className="challenge-action-button" onClick={()=>{if (!canUseQuestion()) return; setChooseQuestion(0);setChooseScore(0);setChooseAnswer(null);setChooseHasListened(false);setChooseTarget(Math.random()<.5?0:1);setChoosePhase('challenge')}}>{t('重新挑戰','Retry Challenge')}</button></div>{paywallReason === 'questions' && renderPaywall()}</div>}
         </section>
         <SiteFooter />
     </main>
@@ -1964,10 +1977,7 @@ if (chooseQuestion >= 5) {
   ] as const
 
   function startDiagnostic(){
-    if (!isFull && freeUsage.questions >= FREE_TRIAL_LIMIT) {
-      setPaywallReason('questions')
-      return
-    }
+    if (!canUseQuestion()) return
 
     posthog.capture('practice_started', { mode: 'vowel_test' })
     const nextTarget = Math.floor(Math.random()*TEST_BANK.length)
@@ -1975,10 +1985,7 @@ if (chooseQuestion >= 5) {
   }
 
   function startConsonantTest() {
-    if (!isFull && freeUsage.questions >= FREE_TRIAL_LIMIT) {
-      setPaywallReason('questions')
-      return
-    }
+    if (!canUseQuestion()) return
     stopConsonantLoop()
     setPaywallReason(null)
     setConsonantTestQuestions(consonantTestRound())
@@ -2008,7 +2015,7 @@ if (chooseQuestion >= 5) {
                     className="upgrade-full-button"
                     onClick={() => setShowProductInfo(true)}
                   >
-                    {isFull ? t('管理完整版', 'Manage Full Access') : t('解鎖完整版', 'Unlock Full')}
+                    {accessActionLabel}
                   </button>
                   <a href="https://forms.gle/saW24XFSynYDiFW59" target="_blank" rel="noreferrer">
                     {t('意見回饋','Feedback')}
@@ -2063,6 +2070,7 @@ if (chooseQuestion >= 5) {
               onClick={()=>{
                 if(answered){playL2Word(item.word);return}
                 const selectedIndex=TEST_BANK.findIndex((candidate)=>candidate.vowel===item.vowel&&candidate.word===item.word)
+                if (authorizationOnHold) return
                 if (!tryUseQuestion()) {
                   setDiagStarted(false)
                   setDiagListened(false)
@@ -2098,8 +2106,8 @@ if (chooseQuestion >= 5) {
           <div className="challenge-feedback-actions">
             <button onClick={()=>playL2Word(targetItem.word)}>{t('🔊 再播放一次','🔊 Hear again')}</button>
             <button className="next-primary" onClick={()=>{
-              if (diagQuestion !== 9 && !isFull && freeUsage.questions >= FREE_TRIAL_LIMIT) {
-                setPaywallReason('questions')
+              if (authorizationOnHold) return
+              if (diagQuestion !== 9 && !canUseQuestion()) {
                 setDiagStarted(false)
                 setDiagAnswer(null)
                 setDiagListened(false)
@@ -2150,7 +2158,7 @@ if (chooseQuestion >= 5) {
                     className="upgrade-full-button"
                     onClick={() => setShowProductInfo(true)}
                   >
-                    {isFull ? t('管理完整版', 'Manage Full Access') : t('解鎖完整版', 'Unlock Full')}
+                    {accessActionLabel}
                   </button>
                   <a href="https://forms.gle/saW24XFSynYDiFW59" target="_blank" rel="noreferrer">
                     {t('意見回饋','Feedback')}
@@ -2427,6 +2435,7 @@ if (chooseQuestion >= 5) {
               className={`${correct ? 'answer-correct' : wrong ? 'answer-wrong' : ''} ${!consonantTestListened ? 'locked' : ''}`}
               onClick={() => {
                 if (answered) return
+                if (authorizationOnHold) return
                 if (!tryUseQuestion()) {
                   setConsonantTestQuestions([])
                   return
@@ -2450,8 +2459,9 @@ if (chooseQuestion >= 5) {
           <div className="challenge-feedback-actions">
             <button onClick={() => speakWord(target.word, 0.82)}>{t('🔊 再播放一次', '🔊 Hear again')}</button>
             <button className="next-primary" onClick={() => {
-              if (consonantTestIndex !== 9 && !isFull && freeUsage.questions >= FREE_TRIAL_LIMIT) {
-                setPaywallReason('questions'); setConsonantTestQuestions([]); return
+              if (authorizationOnHold) return
+              if (consonantTestIndex !== 9 && !canUseQuestion()) {
+                setConsonantTestQuestions([]); return
               }
               setConsonantTestIndex((index) => index + 1)
               setConsonantTestAnswer(null)
@@ -2498,7 +2508,7 @@ if (chooseQuestion >= 5) {
                   <button className={uiLang === 'en' ? 'active' : ''} onClick={() => changeUiLang('en')}>EN</button>
                 </div>
                 <div className="header-utility-links">
-                  <button type="button" className="upgrade-full-button" onClick={() => setShowProductInfo(true)}>{isFull ? t('管理完整版', 'Manage Full Access') : t('解鎖完整版', 'Unlock Full')}</button>
+                  <button type="button" className="upgrade-full-button" onClick={() => setShowProductInfo(true)}>{accessActionLabel}</button>
                   <a href="https://forms.gle/saW24XFSynYDiFW59" target="_blank" rel="noreferrer">{t('意見回饋', 'Feedback')}</a>
                   <a href="mailto:uptools.support@gmail.com">{t('聯絡我們', 'Contact')}</a>
                 </div>
@@ -2553,10 +2563,7 @@ if (chooseQuestion >= 5) {
                 </button>
               </div>
               <button className="start-challenge" onClick={() => {
-                if (!isFull && freeUsage.questions >= FREE_TRIAL_LIMIT) {
-                  setPaywallReason('questions')
-                  return
-                }
+                if (!canUseQuestion()) return
                 stopConsonantLoop()
                 setConsonantQuestion(0)
                 setConsonantScore(0)
@@ -2622,13 +2629,11 @@ if (chooseQuestion >= 5) {
                   <div className="challenge-feedback-actions">
                     <button onClick={() => speakWord(target.word, 0.82)}>{t('🔊 再播放一次', '🔊 Hear again')}</button>
                     <button className="next-primary" onClick={() => {
+                      if (authorizationOnHold) return
                       if (consonantQuestion >= 5) {
                         setConsonantPhase('result')
                       } else {
-                        if (!isFull && freeUsage.questions >= FREE_TRIAL_LIMIT) {
-                          setPaywallReason('questions')
-                          return
-                        }
+                        if (!canUseQuestion()) return
                         setConsonantQuestion((question) => question + 1)
                         setConsonantTarget(Math.random() < 0.5 ? 0 : 1)
                         setConsonantListened(false)
@@ -2652,10 +2657,7 @@ if (chooseQuestion >= 5) {
               <div className="result-actions">
                 <button className="challenge-action-button" onClick={() => setConsonantPhase('compare')}>{t('← 再比較一次', '← Compare again')}</button>
                 <button className="challenge-action-button" onClick={() => {
-                  if (!isFull && freeUsage.questions >= FREE_TRIAL_LIMIT) {
-                    setPaywallReason('questions')
-                    return
-                  }
+                  if (!canUseQuestion()) return
                   setConsonantQuestion(0)
                   setConsonantScore(0)
                   setConsonantTarget(Math.random() < 0.5 ? 0 : 1)
@@ -2687,7 +2689,7 @@ if (chooseQuestion >= 5) {
                 </div>
                 <div className="header-utility-links">
                   <button type="button" className="upgrade-full-button" onClick={() => setShowProductInfo(true)}>
-                    {isFull ? t('管理完整版', 'Manage Full Access') : t('解鎖完整版', 'Unlock Full')}
+                    {accessActionLabel}
                   </button>
                   <a href="https://forms.gle/saW24XFSynYDiFW59" target="_blank" rel="noreferrer">{t('意見回饋','Feedback')}</a>
                   <a href="mailto:uptools.support@gmail.com">{t('聯絡我們','Contact')}</a>
@@ -2774,7 +2776,7 @@ if (chooseQuestion >= 5) {
                     className="upgrade-full-button"
                     onClick={() => setShowProductInfo(true)}
                   >
-                    {isFull ? t('管理完整版', 'Manage Full Access') : t('解鎖完整版', 'Unlock Full')}
+                    {accessActionLabel}
                   </button>
                   <a href="https://forms.gle/saW24XFSynYDiFW59" target="_blank" rel="noreferrer">
                     {t('意見回饋','Feedback')}
@@ -2882,7 +2884,7 @@ if (chooseQuestion >= 5) {
                     className="upgrade-full-button"
                     onClick={() => setShowProductInfo(true)}
                   >
-                    {isFull ? t('管理完整版', 'Manage Full Access') : t('解鎖完整版', 'Unlock Full')}
+                    {accessActionLabel}
                   </button>
                   <a href="https://forms.gle/saW24XFSynYDiFW59" target="_blank" rel="noreferrer">
                     {t('意見回饋','Feedback')}
