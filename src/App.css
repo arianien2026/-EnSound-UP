@@ -100,6 +100,27 @@ button {
   margin-top: 30px;
 }
 
+.access-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.25rem 0.85rem;
+  margin-block: 1rem 0.5rem;
+  padding: 0.65rem 0.85rem;
+  border: 1px solid #dbe5ff;
+  border-radius: 12px;
+  background: #f7f9ff;
+  color: #243759;
+  font-size: 0.875rem;
+  line-height: 1.5;
+}
+
+.access-summary-full {
+  border-color: #b2dcca;
+  background: #ecf8f1;
+  color: #1b5442;
+}
+
 .mode-switch {
   width: 100%;
   display: grid;

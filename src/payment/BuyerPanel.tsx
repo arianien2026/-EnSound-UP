@@ -54,11 +54,26 @@ export function BuyerPanel({ client }: { client: BuyerClient }) {
     <h3>購買與啟用 / Purchase and access</h3>
     {client.paymentMode === 'stage' && <p>Development · ECPay Stage（測試付款）</p>}
     <p>完整版需連線驗證及使用。<br />Full Access requires an internet connection.</p>
+    <p><strong>完整版內容 / Full Access benefits</strong></p>
+    <ul>
+      <li>母音練習導引、母音練習：自由選 2 音、子音練習，各可完成 6 題挑戰。<br />
+        Complete 6-question challenges in Vowel Guided Practice, Vowel Choose 2, and Consonant Practice.</li>
+      <li>母音測驗與子音測驗，各可完成 10 題。<br />
+        Complete 10-question rounds in Vowel Test and Consonant Test.</li>
+      <li>完成後查看完整計分結果。 / See full scored results after completing a round.</li>
+      <li>重複播放不受免費試做額度限制。 / Use Repeat without the FREE trial limit.</li>
+    </ul>
     <p role="status" aria-live="polite">{msg[0]}<br />{msg[1]}</p>
     <label>Email<input type="email" autoComplete="email" value={email} onChange={e => setEmail(e.target.value)} /></label>
-    <p>已付款？輸入購買時的 Email 並要求啟用信，再用此瀏覽器開啟信中連結。<br />
-      Already paid? Enter your purchase email, request an access email, and open the link in this browser.</p>
-    <button type="button" disabled={state.busy || !email} onClick={() => { setCheckoutError(false); void client.claimEmail(email) }}>要求啟用信 / Request access email</button>
+    <p id="claim-browser-guidance">
+      已付款？請輸入購買時的 Email 並要求啟用信。<br />
+      Already paid? Enter your purchase email and request an access email.
+    </p>
+    <p id="claim-browser-profile">
+      請使用您打算使用完整版的瀏覽器，並在同一個瀏覽器設定檔中開啟啟用信連結。不同瀏覽器的裝置授權不會自動共用。<br />
+      Open the access email link in the browser and browser profile where you intend to use Full Access. Device authorization is not automatically shared between different browsers.
+    </p>
+    <button type="button" aria-describedby="claim-browser-guidance claim-browser-profile" disabled={state.busy || !email} onClick={() => { setCheckoutError(false); void client.claimEmail(email) }}>要求啟用信 / Request access email</button>
     <label>再次確認 Email / Confirm email<input type="email" autoComplete="off" value={confirmation} onChange={e => setConfirmation(e.target.value)} /></label>
     <button type="button" disabled={state.busy || !email || email !== confirmation} onClick={() => { setCheckoutError(false); void client.createOrder(email, confirmation) }}>建立訂單並寄驗證信 / Create order</button>
     {state.amount !== null && <p>後端訂單金額 / Order total: NT${state.amount}</p>}

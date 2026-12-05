@@ -310,6 +310,7 @@ type FreeUsage = {
   questions: number
 }
 
+const FREE_TRIAL_LIMIT = 3
 const FREE_USAGE_KEY = 'ensound-free-usage'
 
 export default function App() {
@@ -415,7 +416,7 @@ const [paywallReason, setPaywallReason] = useState<PaywallReason>(null)
   function tryUseRepeat() {
     if (isFull) return true
 
-    if (freeUsage.repeat >= 3) {
+    if (freeUsage.repeat >= FREE_TRIAL_LIMIT) {
       setPaywallReason('repeat')
       return false
     }
@@ -423,6 +424,21 @@ const [paywallReason, setPaywallReason] = useState<PaywallReason>(null)
     setFreeUsage((current) => ({
       ...current,
       repeat: current.repeat + 1,
+    }))
+    return true
+  }
+
+  function tryUseQuestion() {
+    if (isFull) return true
+
+    if (freeUsage.questions >= FREE_TRIAL_LIMIT) {
+      setPaywallReason('questions')
+      return false
+    }
+
+    setFreeUsage((current) => ({
+      ...current,
+      questions: current.questions + 1,
     }))
     return true
   }
@@ -847,7 +863,7 @@ if (!tryUseRepeat()) return
 
 
 function startChallenge() {
-  if (!isFull && freeUsage.questions >= 3) {
+  if (!isFull && freeUsage.questions >= FREE_TRIAL_LIMIT) {
     setPaywallReason('questions')
     return
   }
@@ -868,14 +884,7 @@ function startChallenge() {
 }
 
 function answerChallenge(side: 'left' | 'right') {
-  if (challengeAnswer !== null) return
-
-  if (!isFull) {
-    setFreeUsage((current) => ({
-      ...current,
-      questions: current.questions + 1,
-    }))
-  }
+  if (challengeAnswer !== null || !tryUseQuestion()) return
 
   setChallengeAnswer(side)
 
@@ -889,7 +898,7 @@ function nextChallengeQuestion() {
     return
   }
 
-  if (!isFull && freeUsage.questions >= 3) {
+  if (!isFull && freeUsage.questions >= FREE_TRIAL_LIMIT) {
     setPaywallReason('questions')
     return
   }
@@ -1417,6 +1426,15 @@ function nextChallengeQuestion() {
 
   function MainNav({ active }: { active: 'sentence' | 'vowel' | 'vowelBasics' | 'consonant' | 'consonantTest' | 'guided' | 'choose2' | 'lab' | 'level2' }) {
     return (
+    <>
+    <div className={`access-summary ${isFull ? 'access-summary-full' : ''}`}>
+      <strong>{isFull ? '完整版 / FULL ACCESS' : '免費版 / FREE'}</strong>
+      {isFull ? <span>完整版已啟用 / Full Access active</span> : <>
+        <span>剩餘試做額度 / Remaining free attempts</span>
+        <span>題目 / Questions {Math.max(0, FREE_TRIAL_LIMIT - freeUsage.questions)}/{FREE_TRIAL_LIMIT}</span>
+        <span>重複播放 / Repeat {Math.max(0, FREE_TRIAL_LIMIT - freeUsage.repeat)}/{FREE_TRIAL_LIMIT}</span>
+      </>}
+    </div>
     <div className="mode-switch">
       <button className={`mode-button ${active === 'sentence' ? 'active' : ''}`} onClick={() => {
         stopChooseLoop(); stopQaLoop(); stopL2Loop(); stopContrastRepeat(); stopASoundRepeat(); setScreen('sentence')
@@ -1443,6 +1461,7 @@ function nextChallengeQuestion() {
         stopChooseLoop(); stopQaLoop(); stopL2Loop(); stopContrastRepeat(); stopASoundRepeat(); stopConsonantLoop(); setConsonantTestQuestions([]); setPaywallReason(null); setScreen('consonantTest')
       }}>{t('子音測驗', 'Consonant Test')}</button>
     </div>
+    </>
     )
   }
 
@@ -1731,7 +1750,7 @@ function nextChallengeQuestion() {
                 }}>{chooseLooping?t('■ 停止循環','■ Stop Loop'):freeStage===2?t('∞ 4 音循環','∞ 4-Sound Loop'):t('∞ A/B 循環','∞ A/B Loop')}</button>
               </div>
 <button className="start-challenge-button" onClick={()=>{
-  if (!isFull && freeUsage.questions >= 3) {
+  if (!isFull && freeUsage.questions >= FREE_TRIAL_LIMIT) {
     setPaywallReason('questions')
     return
   }
@@ -1776,11 +1795,9 @@ function nextChallengeQuestion() {
                if (answered) {
   speakChoose(item.word)
 } else {
-  if (!isFull) {
-    setFreeUsage((current) => ({
-      ...current,
-      questions: current.questions + 1,
-    }))
+  if (!tryUseQuestion()) {
+    setChoosePhase('compare')
+    return
   }
 
   setChooseAnswer(i as 0|1)
@@ -1792,7 +1809,7 @@ function nextChallengeQuestion() {
                 }}>/{item.vowel}/{answered?' 🔊':''}</button>
               })}</div>
               {chooseAnswer!==null&&<div className={`challenge-feedback ${chooseAnswer===chooseTarget?'correct':'wrong'}`}><strong>{chooseAnswer===chooseTarget?t('✓ 正確！','✓ Correct!'):t('✕ 再試一次','✕ Not quite')}</strong><p>{t('正確發音：','The sound was')} /{items[chooseTarget].vowel}/</p><small>{t('點選任一答案即可再次聆聽比較。','Tap either answer to compare the sounds.')}</small><button className="next-question-button challenge-action-button" onClick={()=>{
-if (chooseQuestion < 5 && !isFull && freeUsage.questions >= 3) {
+if (chooseQuestion < 5 && !isFull && freeUsage.questions >= FREE_TRIAL_LIMIT) {
   setPaywallReason('questions')
   setChoosePhase('compare')
   return
@@ -1813,7 +1830,7 @@ if (chooseQuestion >= 5) {
             </div>
           })()}
 
-          {lib && choosePhase==='result'&&<div className="level-result"><p className="eyebrow">{t('練習完成','Practice complete')}</p><h1>{chooseScore} / 6</h1><div className="result-actions"><button className="challenge-action-button" onClick={()=>setChoosePhase('compare')}>{t('← 再比較一次','← Compare again')}</button><button className="challenge-action-button" onClick={()=>{if (!isFull && freeUsage.questions >= 3) {setPaywallReason('questions');return} setChooseQuestion(0);setChooseScore(0);setChooseAnswer(null);setChooseHasListened(false);setChooseTarget(Math.random()<.5?0:1);setChoosePhase('challenge')}}>{t('重新挑戰','Retry Challenge')}</button></div>{paywallReason === 'questions' && renderPaywall()}</div>}
+          {lib && choosePhase==='result'&&<div className="level-result"><p className="eyebrow">{t('練習完成','Practice complete')}</p><h1>{chooseScore} / 6</h1><div className="result-actions"><button className="challenge-action-button" onClick={()=>setChoosePhase('compare')}>{t('← 再比較一次','← Compare again')}</button><button className="challenge-action-button" onClick={()=>{if (!isFull && freeUsage.questions >= FREE_TRIAL_LIMIT) {setPaywallReason('questions');return} setChooseQuestion(0);setChooseScore(0);setChooseAnswer(null);setChooseHasListened(false);setChooseTarget(Math.random()<.5?0:1);setChoosePhase('challenge')}}>{t('重新挑戰','Retry Challenge')}</button></div>{paywallReason === 'questions' && renderPaywall()}</div>}
         </section>
         <SiteFooter />
     </main>
@@ -1947,7 +1964,7 @@ if (chooseQuestion >= 5) {
   ] as const
 
   function startDiagnostic(){
-    if (!isFull && freeUsage.questions >= 3) {
+    if (!isFull && freeUsage.questions >= FREE_TRIAL_LIMIT) {
       setPaywallReason('questions')
       return
     }
@@ -1958,7 +1975,7 @@ if (chooseQuestion >= 5) {
   }
 
   function startConsonantTest() {
-    if (!isFull && freeUsage.questions >= 3) {
+    if (!isFull && freeUsage.questions >= FREE_TRIAL_LIMIT) {
       setPaywallReason('questions')
       return
     }
@@ -2046,11 +2063,10 @@ if (chooseQuestion >= 5) {
               onClick={()=>{
                 if(answered){playL2Word(item.word);return}
                 const selectedIndex=TEST_BANK.findIndex((candidate)=>candidate.vowel===item.vowel&&candidate.word===item.word)
-                if (!isFull) {
-                  setFreeUsage((current) => ({
-                    ...current,
-                    questions: current.questions + 1,
-                  }))
+                if (!tryUseQuestion()) {
+                  setDiagStarted(false)
+                  setDiagListened(false)
+                  return
                 }
                 setDiagAnswer(selectedIndex)
                 if(item.vowel===targetItem.vowel)setDiagScore(s=>s+1)
@@ -2082,7 +2098,7 @@ if (chooseQuestion >= 5) {
           <div className="challenge-feedback-actions">
             <button onClick={()=>playL2Word(targetItem.word)}>{t('🔊 再播放一次','🔊 Hear again')}</button>
             <button className="next-primary" onClick={()=>{
-              if (diagQuestion !== 9 && !isFull && freeUsage.questions >= 3) {
+              if (diagQuestion !== 9 && !isFull && freeUsage.questions >= FREE_TRIAL_LIMIT) {
                 setPaywallReason('questions')
                 setDiagStarted(false)
                 setDiagAnswer(null)
@@ -2372,7 +2388,7 @@ if (chooseQuestion >= 5) {
     const question = consonantTestQuestions[consonantTestIndex]
     const pair = question && CONSONANT_PAIRS[question.pairIndex]
     const target = pair?.sounds[question.targetIndex]
-    const done = consonantTestIndex >= 10
+    const done = consonantTestQuestions.length > 0 && consonantTestIndex >= consonantTestQuestions.length
     return <main className="app-shell"><section className="app-card vowel-test-card consonant-test-card">
       <header className="header"><div><div className="brand-row">
         <div className="brand">EnSound <span>UP</span></div>
@@ -2411,8 +2427,11 @@ if (chooseQuestion >= 5) {
               className={`${correct ? 'answer-correct' : wrong ? 'answer-wrong' : ''} ${!consonantTestListened ? 'locked' : ''}`}
               onClick={() => {
                 if (answered) return
+                if (!tryUseQuestion()) {
+                  setConsonantTestQuestions([])
+                  return
+                }
                 setConsonantTestAnswer(sound)
-                if (!isFull) setFreeUsage((current) => ({ ...current, questions: current.questions + 1 }))
                 if (sound === target.sound) setConsonantTestScore((score) => score + 1)
                 else setConsonantTestMisses((misses) => [...misses, question.pairIndex])
               }}>
@@ -2431,7 +2450,7 @@ if (chooseQuestion >= 5) {
           <div className="challenge-feedback-actions">
             <button onClick={() => speakWord(target.word, 0.82)}>{t('🔊 再播放一次', '🔊 Hear again')}</button>
             <button className="next-primary" onClick={() => {
-              if (consonantTestIndex !== 9 && !isFull && freeUsage.questions >= 3) {
+              if (consonantTestIndex !== 9 && !isFull && freeUsage.questions >= FREE_TRIAL_LIMIT) {
                 setPaywallReason('questions'); setConsonantTestQuestions([]); return
               }
               setConsonantTestIndex((index) => index + 1)
@@ -2534,7 +2553,7 @@ if (chooseQuestion >= 5) {
                 </button>
               </div>
               <button className="start-challenge" onClick={() => {
-                if (!isFull && freeUsage.questions >= 3) {
+                if (!isFull && freeUsage.questions >= FREE_TRIAL_LIMIT) {
                   setPaywallReason('questions')
                   return
                 }
@@ -2580,7 +2599,7 @@ if (chooseQuestion >= 5) {
                         if (consonantAnswer !== null) {
                           speakWord(item.word, 0.82)
                         } else {
-                          if (!isFull) setFreeUsage((current) => ({ ...current, questions: current.questions + 1 }))
+                          if (!tryUseQuestion()) return
                           setConsonantAnswer(index as 0 | 1)
                           if (index === consonantTarget) setConsonantScore((score) => score + 1)
                         }
@@ -2606,7 +2625,7 @@ if (chooseQuestion >= 5) {
                       if (consonantQuestion >= 5) {
                         setConsonantPhase('result')
                       } else {
-                        if (!isFull && freeUsage.questions >= 3) {
+                        if (!isFull && freeUsage.questions >= FREE_TRIAL_LIMIT) {
                           setPaywallReason('questions')
                           return
                         }
@@ -2633,7 +2652,7 @@ if (chooseQuestion >= 5) {
               <div className="result-actions">
                 <button className="challenge-action-button" onClick={() => setConsonantPhase('compare')}>{t('← 再比較一次', '← Compare again')}</button>
                 <button className="challenge-action-button" onClick={() => {
-                  if (!isFull && freeUsage.questions >= 3) {
+                  if (!isFull && freeUsage.questions >= FREE_TRIAL_LIMIT) {
                     setPaywallReason('questions')
                     return
                   }
