@@ -11,6 +11,11 @@ export function isCheckoutDestination(value: unknown, mode: PaymentMode): value 
 export const DEVICE_KEY = 'ensound-dev-device-v1'
 const ORDER_KEY = 'ensound-dev-pending-order-v1'
 const DEVICE_HISTORY_KEY = 'ensound-device-storage-history-v1'
+const CLAIM_DIAGNOSTIC_KEY = 'ensound-claim-diagnostic-v1'
+const claimCodes = ['claim_invalid', 'claim_received', 'device_id_write_failed',
+  'registration_pending', 'registration_rejected', 'registration_unconfirmed', 'response_invalid', 'response_received',
+  'credential_write_failed', 'readback_failed', 'readback_mismatch', 'stored', 'removed_after_denial', 'removed_after_expiry'] as const
+type ClaimCode = typeof claimCodes[number]
 const DEVICE_ID_KEY = 'ensound-dev-device-id-v1'
 const tokenPattern = /^[A-Za-z0-9_-]{43}$/
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
@@ -32,6 +37,7 @@ export class BuyerClient {
   private listeners = new Set<() => void>()
   private revision = 0
   private booted = false
+  private unsavedClaimCode?: ClaimCode
   private checkingRevision: number | undefined
   private expiryTimer: ReturnType<typeof setTimeout> | undefined
   state: BuyerState = { full: false, busy: false, message: 'free', orderId: null,
@@ -81,6 +87,30 @@ export class BuyerClient {
   private remove(key: string) { try { this.store.removeItem(this.storageKey(key)) } catch { /* remain FREE */ } }
   private rememberDeviceStorage(event: 'stored' | 'removed_after_denial') {
     try { this.write(DEVICE_HISTORY_KEY, event) } catch { /* optional diagnostic */ }
+  }
+  private recordClaim(code: ClaimCode) {
+    try {
+      this.write(CLAIM_DIAGNOSTIC_KEY, code)
+      this.unsavedClaimCode = this.store.getItem(this.storageKey(CLAIM_DIAGNOSTIC_KEY)) === code ? undefined : code
+    } catch { this.unsavedClaimCode = code }
+  }
+  credentialDiagnostic() {
+    const expectedKey = this.storageKey(DEVICE_KEY)
+    const alternateKey = this.paymentMode === 'production' ? DEVICE_KEY : 'production:' + DEVICE_KEY
+    let storage = 'unavailable'
+    let namespace = 'unknown'
+    try {
+      const saved = this.store.getItem(expectedKey)
+      storage = saved === null ? 'missing' : this.device(saved) ? 'present' : 'malformed'
+    } catch { /* Browser denied access. */ }
+    try {
+      namespace = this.store.getItem(alternateKey) === null ? 'alternate_absent' : 'alternate_present'
+    } catch { /* Never use the alternate credential for authorization. */ }
+    const record = this.read(CLAIM_DIAGNOSTIC_KEY)
+    const persisted = claimCodes.find(code => code === record)
+    return [this.paymentMode, storage, namespace,
+      this.unsavedClaimCode ? 'memory_only' : persisted ? 'saved' : 'no_record',
+      this.unsavedClaimCode ?? persisted ?? 'unknown'].join(' / ')
   }
   private async request(path: string, body?: unknown, headers?: Record<string, string>, timeout = 10000) {
     // Native browser fetch must receive Window, not the BuyerClient instance.
@@ -163,7 +193,10 @@ export class BuyerClient {
       if (error instanceof BuyerError && [401, 403].includes(error.status)) {
         this.remove(DEVICE_KEY)
         try {
-          if (this.store.getItem(this.storageKey(DEVICE_KEY)) === null) this.rememberDeviceStorage('removed_after_denial')
+          if (this.store.getItem(this.storageKey(DEVICE_KEY)) === null) {
+            this.rememberDeviceStorage('removed_after_denial')
+            this.recordClaim('removed_after_denial')
+          }
         } catch { /* removal could not be confirmed */ }
       }
       const result = error instanceof BuyerError && [401, 403].includes(error.status) ? 'denied' : 'unavailable'
@@ -215,21 +248,53 @@ export class BuyerClient {
     catch { this.update({ message: 'unavailable' }) }
     finally { this.update({ busy: false }) }
   }
+  private writeClaimCredential(saved: string) {
+    try { this.write(DEVICE_KEY, saved) }
+    catch {
+      this.recordClaim('credential_write_failed')
+      return false
+    }
+    let matches: boolean
+    try { matches = this.store.getItem(this.storageKey(DEVICE_KEY)) === saved }
+    catch {
+      this.recordClaim('readback_failed')
+      return false
+    }
+    this.recordClaim(matches ? 'stored' : 'readback_mismatch')
+    return matches
+  }
   async acceptClaim(proof: string) {
     this.deny('checking')
-    if (!tokenPattern.test(proof)) { this.update({ message: 'link_expired' }); return }
+    if (!tokenPattern.test(proof)) {
+      this.recordClaim('claim_invalid')
+      this.update({ message: 'link_expired' })
+      return
+    }
+    this.recordClaim('claim_received')
     this.update({ busy: true })
     try {
-      let deviceId = this.device()?.deviceId ?? this.read(DEVICE_ID_KEY)
-      if (!deviceId || !uuidPattern.test(deviceId)) deviceId = this.newId()
-      this.write(DEVICE_ID_KEY, deviceId)
-      const data = await this.request('/access/devices', { claim_session: proof, device_id: deviceId })
-      if (!tokenPattern.test(data.device_credential) || Date.parse(data.credential_expires_at) <= this.now() || !Number.isFinite(Date.parse(data.credential_expires_at))) throw new Error()
-      const saved = JSON.stringify({ deviceId, credential: data.device_credential, expiresAt: data.credential_expires_at })
+      let deviceId: string | null
       try {
-        this.write(DEVICE_KEY, saved)
-        if (this.store.getItem(this.storageKey(DEVICE_KEY)) !== saved) throw new Error('Device storage write not confirmed')
-      } catch {
+        deviceId = this.device()?.deviceId ?? this.read(DEVICE_ID_KEY)
+        if (!deviceId || !uuidPattern.test(deviceId)) deviceId = this.newId()
+        this.write(DEVICE_ID_KEY, deviceId)
+      } catch (error) {
+        this.recordClaim('device_id_write_failed')
+        throw error
+      }
+      this.recordClaim('registration_pending')
+      const data = await this.request('/access/devices', { claim_session: proof, device_id: deviceId }).catch(error => {
+        this.recordClaim(error instanceof BuyerError && [400, 401, 403, 409].includes(error.status)
+          ? 'registration_rejected' : 'registration_unconfirmed')
+        throw error
+      })
+      if (!tokenPattern.test(data?.device_credential) || Date.parse(data?.credential_expires_at) <= this.now() || !Number.isFinite(Date.parse(data?.credential_expires_at))) {
+        this.recordClaim('response_invalid')
+        throw new Error()
+      }
+      this.recordClaim('response_received')
+      const saved = JSON.stringify({ deviceId, credential: data.device_credential, expiresAt: data.credential_expires_at })
+      if (!this.writeClaimCredential(saved)) {
         this.update({ full: false, message: 'storage_unavailable' })
         return
       }

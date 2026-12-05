@@ -41,7 +41,9 @@ export function BuyerPanel({ client }: { client: BuyerClient }) {
     await new Promise(resolve => setTimeout(resolve, 150))
     const result = await client.revalidate(true)
     setRecheck({ number, result })
+    setDiagnostic(client.credentialDiagnostic())
   }
+  const [diagnostic, setDiagnostic] = useState<string>()
   const [checkoutError, setCheckoutError] = useState(false)
   const [email, setEmail] = useState(''); const [confirmation, setConfirmation] = useState('')
   useEffect(() => { setState(client.state); return client.subscribe(() => setState(client.state)) }, [client])
@@ -86,6 +88,7 @@ export function BuyerPanel({ client }: { client: BuyerClient }) {
         </>}
       </p>}
     </div>
+    {diagnostic && <p aria-live="polite">憑證診斷 / Credential diagnostic <code>{diagnostic}</code></p>}
     <p>付款返回頁面不會自動授權；啟用信需在 15 分鐘內使用。<br />Returning from checkout does not grant access. Use access email within 15 minutes.</p>
   </section>
 }
