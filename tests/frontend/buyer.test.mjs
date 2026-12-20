@@ -107,9 +107,9 @@ test('reload checks backend; invalid device credential cannot authorize',async()
  const d=JSON.parse(store.getItem(DEVICE_KEY));d.credential='z'.repeat(43);store.setItem(DEVICE_KEY,JSON.stringify(d))
  await next.revalidate();assert.equal(next.state.full,false);assert.equal(store.getItem(DEVICE_KEY),null)
 })
-test('refund pending preserves access; confirmed refund revokes device authorization and reload',async()=>{
+test('refund pending immediately blocks access; confirmed refund revokes device authorization and reload',async()=>{
  const store=storage(),c=client(store);await paid(c);await claim(c)
- await fixture('state',{refund:'refund_pending'});await c.revalidate();assert.equal(c.state.full,true)
+ await fixture('state',{refund:'refund_pending'});await c.revalidate();assert.equal(c.state.full,false)
  await fixture('state',{refund:'refunded'});await c.revalidate();assert.equal(c.state.full,false)
  const next=client(store);await next.start();assert.equal(next.state.full,false)
 })
@@ -124,7 +124,18 @@ test('three separate browser devices activate; fourth is rejected through the re
  const first=client();await paid(first)
  for(let i=0;i<4;i++){
   await fixture('state',{advance_claim:i+1});const c=i===0?first:client();await claim(c)
-  assert.equal(c.state.full,i<3);if(i===3)assert.equal(c.state.message,'device_limit')
+  assert.equal(c.state.full,i<3)
+  if(i===3) {
+   assert.equal(c.state.message,'device_limit')
+   assert.deepEqual(c.state.deviceLimit.capacity,{occupied:3,limit:3,entitlement_active:true})
+   const markup=renderToStaticMarkup(React.createElement(BuyerPanel,{client:c}))
+   assert.match(markup,/Device limit reached/)
+   assert.match(markup,/Used at last attempt/)
+   await c.revalidate()
+   assert.equal(c.state.deviceLimit.capacity.occupied,3)
+   c.dismissDeviceLimit()
+   assert.equal(c.state.deviceLimit,null)
+  }
  }
  assert.equal((await fixture('counts')).devices,3)
 })
@@ -260,4 +271,36 @@ test('a transient status failure preserves the credential and recheck restores a
  const separate = client()
  await separate.start()
  assert.equal(separate.state.full, false)
+})
+
+test('device management requests only the release email and acknowledges generically', async () => {
+ const requests = []
+ const c = client(storage(), async (url, options) => {
+  requests.push([String(url), options.method, JSON.parse(options.body)])
+  return new Response('{}', {status: 202})
+ })
+ assert.equal(c.state.deviceManagement, null)
+ const panel = renderToStaticMarkup(React.createElement(BuyerPanel, {client: c}))
+ assert.match(panel, /Request device release email/)
+ assert.match(panel, /one release per 30 days/)
+ await c.requestDeviceReleaseEmail('  synthetic@example.com  ')
+ assert.deepEqual(requests, [[base + '/access/device-release/email-links', 'POST', {email: 'synthetic@example.com'}]])
+ assert.equal(c.state.message, 'release_requested')
+ assert.equal(c.state.full, false)
+ assert.equal(c.state.busy, false)
+})
+
+test('verified device panel renders backend counts and hides them without access', async () => {
+ const c = client()
+ await paid(c)
+ await claim(c)
+ assert.equal(c.state.full, true)
+ assert.deepEqual([c.state.deviceManagement.occupied, c.state.deviceManagement.limit, c.state.deviceManagement.remaining], [1, 3, 2])
+ let panel = renderToStaticMarkup(React.createElement(BuyerPanel, {client: c}))
+ assert.match(panel, /Used 1\/3/)
+ assert.match(panel, /Remaining 2/)
+ assert.match(panel, /Current browser code/)
+ c.suspend()
+ panel = renderToStaticMarkup(React.createElement(BuyerPanel, {client: c}))
+ assert.doesNotMatch(panel, /Used 1\/3/)
 })

@@ -680,11 +680,31 @@ finally:
                 self.assertEqual(session.scalar(select(func.count()).select_from(Entitlement).where(
                     Entitlement.source_order_id == order_id)), 1)
                 entitlement = session.scalar(select(Entitlement).where(Entitlement.source_order_id == order_id))
-                device = self._synthetic_refund_device(session, entitlement.id, now)
+                devices = [self._synthetic_refund_device(session, entitlement.id, now) for _ in range(3)]
+                entitlement_id = entitlement.id
 
             def access_status():
                 with self.factory() as session:
-                    return verify_online_access(session, device[0], device[1], now)
+                    results = [verify_online_access(session, device_id, credential, now)
+                               for device_id, credential in devices]
+                    self.assertTrue(all(result is None for result in results))
+                    return None
+
+            def records():
+                with self.factory() as session:
+                    entitlement = session.get(Entitlement, entitlement_id)
+                    rows = session.scalars(select(AuthorizedDevice).where(
+                        AuthorizedDevice.entitlement_id == entitlement_id).order_by(AuthorizedDevice.id)).all()
+                    return (entitlement.status, entitlement.revoked_at,
+                            entitlement.last_device_released_at,
+                            [(r.id, r.device_id, r.credential_hash, r.registered_at, r.updated_at,
+                              r.credential_expires_at, r.revoked_at) for r in rows])
+
+            before_pending = records()
+            self.assertEqual(len(before_pending[3]), 3)
+            with self.factory() as session:
+                for device_id, credential in devices:
+                    self.assertEqual(verify_online_access(session, device_id, credential, now).occupied, 3)
 
             evidence = RefundEvidence(
                 order_id=order_id, merchant_id=config.merchant_id,
@@ -716,12 +736,14 @@ finally:
                                 {"requested_at": now - timedelta(days=10), "evidence_at": now}):
                     self.assertEqual(operate(evidence.model_copy(update=changes), apply=True)[0], 1)
                 self.assertEqual(operate(evidence, apply=True), (0, {"result": "refund_pending"}))
-                self.assertIsNotNone(access_status())
+                self.assertIsNone(access_status())
+                self.assertEqual(records(), before_pending)
                 self.assertEqual(operate(followups=True), (0, {"manual_follow_up_order_ids": [str(order_id)]}))
                 for outcome in ("failed", "uncertain"):
                     item = evidence.model_copy(update={"outcome": outcome, "reference": outcome, "evidence_at": now})
                     self.assertEqual(operate(item, apply=True), (0, {"result": "refund_pending"}))
-                    self.assertIsNotNone(access_status())
+                    self.assertIsNone(access_status())
+                    self.assertEqual(records(), before_pending)
                 confirmed = evidence.model_copy(update={
                     "outcome": "confirmed", "reference": "provider-confirmed-001", "evidence_at": now,
                 })

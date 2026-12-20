@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react'
-import { BuyerClient, isCheckoutDestination, type DeviceCheck, type PaymentMode } from './BuyerClient.js'
+import { useEffect, useRef, useState } from 'react'
+import { BuyerClient, isCheckoutDestination, type DeviceLimitNotice, type DeviceCheck, type PaymentMode } from './BuyerClient.js'
 export const messages: Record<string, [string, string]> = {
   free: ['目前使用免費版。已購買者可要求啟用信。', 'Free access. Already purchased? Request an access email.'],
   device_missing: ['此瀏覽器沒有可驗證的裝置憑證。已付款者可用原購買信箱要求啟用信。', 'No device credential was found in this browser. Already paid? Request an access email using your purchase email.'],
@@ -15,7 +15,9 @@ export const messages: Record<string, [string, string]> = {
   denied: ['使用權無效或已撤銷，已回到免費版。', 'Access is invalid or revoked. Free access restored.'],
   expired: ['裝置憑證已過期，請重新要求啟用信。', 'Device credential expired. Request a new access email.'],
   link_expired: ['啟用連結或驗證階段已失效，請重新取得啟用信。', 'Access link or claim session expired. Request a new access email.'],
-  device_limit: ['已達 3 台裝置上限，無法啟用此裝置。', 'Three-device limit reached. This device was not activated.'],
+  device_limit: ['已達 3 個授權瀏覽器環境上限。請回原瀏覽器，或先要求裝置釋放信。', 'All three browser slots are in use. Return to an activated browser or request a device release email.'],
+  release_requested: ['若符合條件，系統會寄出裝置釋放信。', 'If eligible, you will receive a device release email.'],
+  release_unavailable: ['暫時無法要求裝置釋放信，請稍後重試。', 'Device release email is temporarily unavailable. Please try again later.'],
   unavailable: ['目前無法完成，請稍後重試；不會因此開通完整版。', 'Unavailable. Please retry; Full Access remains locked.'],
   email_mismatch: ['兩次輸入的 Email 必須相同。', 'Both email entries must match.'],
   order_closed: ['此訂單目前無法結帳，請確認訂單或聯絡客服。', 'This order cannot be checked out. Review it or contact support.'],
@@ -31,8 +33,24 @@ export function submitCheckout(data: { checkout_url: string; fields: Record<stri
   doc.body.appendChild(form)
   try { form.submit() } finally { form.remove() }
 }
+export function DeviceLimitAlert({ notice, onManage, onDismiss }: {
+  notice: DeviceLimitNotice; onManage: () => void; onDismiss: () => void
+}) {
+  return <aside className="device-limit-alert" role="alert">
+    <strong>裝置名額已滿 / Device limit reached</strong>
+    <p>此瀏覽器未啟用，仍為免費版。 / This browser was not activated and remains on Free.</p>
+    {notice.capacity && <p>上次申請時已使用 / Used at last attempt <strong>{notice.capacity.occupied}/{notice.capacity.limit}</strong><br />
+      當時既有付費資格仍有效。 / Your paid entitlement was still active at the time of the request.</p>}
+    <div className="device-limit-actions">
+      <button type="button" onClick={onManage}>管理裝置 / Manage devices</button>
+      <button type="button" onClick={onDismiss}>關閉此提示 / Dismiss notice</button>
+    </div>
+  </aside>
+}
 export function BuyerPanel({ client }: { client: BuyerClient }) {
   const [state, setState] = useState(client.state)
+  const releaseButton = useRef<HTMLButtonElement>(null)
+  const emailInput = useRef<HTMLInputElement>(null)
   const [recheck, setRecheck] = useState<{ number: number; result?: DeviceCheck }>()
   const recheckDevice = async () => {
     const number = (recheck?.number ?? 0) + 1
@@ -54,8 +72,14 @@ export function BuyerPanel({ client }: { client: BuyerClient }) {
       : checkoutError ? messages.unavailable : client.paymentMode === 'production' && state.message === 'ready_checkout'
     ? ['Email 已驗證，可前往綠界結帳。', 'Email verified. ECPay checkout is available.']
     : messages[state.message] || messages.unavailable
+  const devices = state.full ? state.deviceManagement : null
+  const releaseTime = devices?.release_available_at
+    ? new Date(devices.release_available_at).toLocaleString(undefined, { timeZoneName: 'short' }) : null
   return <section className="buyer-panel" aria-label="購買與啟用 / Purchase and access">
     <h3>購買與啟用 / Purchase and access</h3>
+    {state.deviceLimit && <DeviceLimitAlert notice={state.deviceLimit}
+      onDismiss={() => client.dismissDeviceLimit()}
+      onManage={() => (email.trim() ? releaseButton.current : emailInput.current)?.focus()} />}
     {client.paymentMode === 'stage' && <p>Development · ECPay Stage（測試付款）</p>}
     <p>完整版需連線驗證及使用。<br />Full Access requires an internet connection.</p>
     <p><strong>完整版內容 / Full Access benefits</strong></p>
@@ -68,7 +92,16 @@ export function BuyerPanel({ client }: { client: BuyerClient }) {
       <li>重複播放不受免費試做額度限制。 / Use Repeat without the FREE trial limit.</li>
     </ul>
     <p role="status" aria-live="polite">{msg[0]}<br />{msg[1]}</p>
-    <label>Email<input type="email" autoComplete="email" value={email} onChange={e => setEmail(e.target.value)} /></label>
+    <p>一次購買可授權 3 個瀏覽器環境。Chrome、Edge 與不同瀏覽器設定檔各占一個名額。請固定使用同一設定檔。清除網站資料可能需要重新啟用，舊名額仍占用。<br />
+      One purchase covers three browser environments. Chrome, Edge, and separate browser profiles each use a slot. Use the same profile. Clearing site data can require reactivation while the old slot stays occupied.</p>
+    {devices ? <div aria-label="裝置授權 / Device authorization">
+      <p>已使用 / Used {devices.occupied}/{devices.limit} · 剩餘 / Remaining {devices.remaining}</p>
+      <p>目前瀏覽器代碼 / Current browser code <code>{devices.browser_code}</code></p>
+      <p>{devices.release_available
+        ? '30 天冷卻已結束，可以釋放裝置。 / No release cooldown is active.'
+        : `30 天冷卻中，可再次釋放時間：${releaseTime} / Release cooldown until ${releaseTime}`}</p>
+    </div> : state.full && <p>目前無法顯示裝置名額，請重查。 / Device information is unavailable. Recheck this device.</p>}
+    <label>Email<input ref={emailInput} type="email" autoComplete="email" value={email} onChange={e => setEmail(e.target.value)} /></label>
     <p id="claim-browser-guidance">
       已付款？請輸入購買時的 Email 並要求啟用信。<br />
       Already paid? Enter your purchase email and request an access email.
@@ -78,6 +111,11 @@ export function BuyerPanel({ client }: { client: BuyerClient }) {
       Open the access email link in the browser and browser profile where you intend to use Full Access. Device authorization is not automatically shared between different browsers.
     </p>
     <button type="button" aria-describedby="claim-browser-guidance claim-browser-profile" disabled={state.busy || !email} onClick={() => { setCheckoutError(false); void client.claimEmail(email) }}>要求啟用信 / Request access email</button>
+    <button ref={releaseButton} type="button" disabled={state.busy || !email.trim()} onClick={() => { setCheckoutError(false); void client.requestDeviceReleaseEmail(email) }}>
+      要求裝置釋放信 / Request device release email
+    </button>
+    <p>使用原購買信箱開啟釋放信，依註冊時間及代碼選擇要釋放的裝置。釋放會立即停用該裝置，每份授權每 30 天可釋放一次。<br />
+      Use the purchase email to open the release link. Match the device by registration time and code. Releasing it disables that device immediately. Each license allows one release per 30 days.</p>
     <label>再次確認 Email / Confirm email<input type="email" autoComplete="off" value={confirmation} onChange={e => setConfirmation(e.target.value)} /></label>
     <button type="button" disabled={state.busy || !email || email !== confirmation} onClick={() => { setCheckoutError(false); void client.createOrder(email, confirmation) }}>建立訂單並寄驗證信 / Create order</button>
     {state.amount !== null && <p>後端訂單金額 / Order total: NT${state.amount}</p>}

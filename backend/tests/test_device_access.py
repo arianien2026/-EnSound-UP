@@ -120,7 +120,7 @@ class DeviceAccessTests(unittest.TestCase):
 
     def test_refund_unverified_or_revoked_entitlement_denied(self):
         device_id = uuid4()
-        for location, value in (("order_status", "refunded"), ("order_status", "pending"),
+        for location, value in (("order_status", "refunded"), ("order_status", "refund_pending"), ("order_status", "pending"),
                                 ("email_verified_at", None),
                                 ("provider_trade_no", None), ("entitlement_status", "revoked")):
             with self.subTest(location=location):
@@ -190,8 +190,9 @@ class DeviceAccessTests(unittest.TestCase):
                 authorization="Bearer " + data["device_credential"],
                 x_device_id=str(device_id),
             )
-            self.assertEqual(set(json.loads(status.body)),
-                             {"status", "product_code", "credential_expires_at"})
+            payload = json.loads(status.body)
+            self.assertEqual(set(payload), {"status", "product_code", "credential_expires_at", "device_management"})
+            self.assertEqual(payload["device_management"]["browser_code"], str(device_id)[-8:])
             self.assertEqual(status.headers["cache-control"], "no-store")
             for authorization, identifier in (
                 ("Bearer " + data["device_credential"], str(uuid4())),
