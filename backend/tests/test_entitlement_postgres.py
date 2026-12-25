@@ -134,6 +134,157 @@ class IsolatedPostgresGrantTests(unittest.TestCase):
             cls.engine.dispose()
 
 
+    def test_launch_first10_concurrency_reservation_release_and_refund(self):
+        from app.api.orders import CreateOrderRequest, create_order, pricing_quote
+        from app.api.checkout import create_stage_checkout
+        from app.services.pricing import first10_remaining
+        import json
+        now = datetime.now(timezone.utc)
+        promo_start = now - timedelta(minutes=1)
+        env = {**STAGE_ENV, "LAUNCH_PROMO_START_AT": promo_start.isoformat(),
+               "LAUNCH_PROMO_END_AT": (promo_start + timedelta(days=7)).isoformat(),
+               "LAUNCH_FIRST10_ENABLED": "1"}
+        with patch.dict(os.environ, env, clear=True), patch(
+            "app.api.orders.get_session_factory", return_value=self.factory
+        ), patch("app.api.orders.get_email_config"), patch(
+            "app.api.orders.send_verification_email"
+        ), patch("app.api.checkout.get_session_factory", return_value=self.factory):
+            def attempt(index):
+                return create_order(CreateOrderRequest(
+                    email=f"launch{index}@example.com", idempotency_key=uuid4()))
+            with ThreadPoolExecutor(max_workers=16) as pool:
+                orders = list(pool.map(attempt, range(20)))
+            self.assertEqual(sum(o.amount == 88 for o in orders), 10)
+            self.assertEqual(sum(o.amount == 99 for o in orders), 10)
+            quote = json.loads(pricing_quote().body)
+            self.assertEqual((quote["amount"], quote["first10_remaining"]), (99, 0))
+            selected = [o for o in orders if o.amount == 88]
+            unissued, issued, refunded = (o.order_id for o in selected[:3])
+            with self.factory.begin() as session:
+                session.get(Order, issued).email_verified_at = now
+            form = create_stage_checkout(issued)
+            self.assertEqual(form.fields["TotalAmount"], "88")
+            # Expire both reservations; only the never-issued one is recyclable.
+            with self.factory.begin() as session:
+                for oid in (unissued, issued):
+                    row = session.get(Order, oid)
+                    row.created_at = now - timedelta(hours=3)
+                    row.expires_at = now - timedelta(hours=1)
+                row = session.get(Order, refunded)
+                row.status = "refunded"
+            quote = json.loads(pricing_quote().body)
+            self.assertEqual((quote["amount"], quote["first10_remaining"]), (88, 1))
+            replacement = attempt(100)
+            self.assertEqual(replacement.amount, 88)
+            self.assertEqual(attempt(101).amount, 99)
+            with self.factory() as session:
+                self.assertEqual(first10_remaining(session, "ecpay_stage", now), 0)
+                self.assertEqual(first10_remaining(session, "ecpay_production", now), 10)
+            with patch.dict(os.environ, {"LAUNCH_PROMO_START_AT": (now-timedelta(days=8)).isoformat(),
+                                         "LAUNCH_PROMO_END_AT": (now-timedelta(days=1)).isoformat()}):
+                self.assertEqual(attempt(102).amount, 199)
+                self.assertEqual(json.loads(pricing_quote().body)["amount"], 199)
+
+
+    def test_launch_first10_production_checkout_off_callback_and_discount_refunds(self):
+        from contextlib import ExitStack
+        from zoneinfo import ZoneInfo
+        from app.api.orders import CreateOrderRequest, create_order, pricing_quote
+        from app.api.checkout import create_stage_checkout
+        from app.api.ecpay_return import receive_ecpay_production_result
+        from app.services.ecpay_stage import get_payment_config, PRODUCTION_CHECKOUT_URL
+        from app.services.refund_reconcile import RefundEvidence, record_refund
+        from test_production_payment_candidate import PROD_ENV
+        import json
+
+        now = datetime.now(timezone.utc)
+        start = now - timedelta(minutes=1)
+        env = {**PROD_ENV, "LAUNCH_PROMO_START_AT": start.isoformat(),
+               "LAUNCH_PROMO_END_AT": (start + timedelta(days=7)).isoformat(),
+               "LAUNCH_FIRST10_ENABLED": "1"}
+        with ExitStack() as stack:
+            stack.enter_context(patch.dict(os.environ, env, clear=True))
+            for module in ("app.api.orders", "app.api.checkout", "app.api.ecpay_return",
+                           "app.services.entitlement_grant"):
+                stack.enter_context(patch(module + ".get_session_factory", return_value=self.factory))
+            stack.enter_context(patch("app.api.orders.get_email_config"))
+            delivery = stack.enter_context(patch("app.api.orders.send_verification_email"))
+            def attempt(index):
+                return create_order(CreateOrderRequest(
+                    email=f"prod-discount-{index}@example.com", idempotency_key=uuid4()))
+            with patch.dict(os.environ, {"ECPAY_PRODUCTION_CHECKOUT_ENABLED": "0"}):
+                with self.assertRaises(HTTPException) as blocked:
+                    attempt(1000)
+                self.assertEqual(blocked.exception.status_code, 503)
+                delivery.assert_not_called()
+            with ThreadPoolExecutor(max_workers=16) as pool:
+                orders = list(pool.map(attempt, range(20)))
+            self.assertEqual(sum(o.amount == 88 for o in orders), 10)
+            self.assertEqual(sum(o.amount == 99 for o in orders), 10)
+            quote = json.loads(pricing_quote().body)
+            self.assertEqual((quote["amount"], quote["first10_remaining"]), (99, 0))
+            config = get_payment_config()
+            for amount in (88, 99):
+                order = next(o for o in orders if o.amount == amount)
+                with self.factory.begin() as session:
+                    session.get(Order, order.order_id).email_verified_at = now
+                form = create_stage_checkout(order.order_id)
+                self.assertEqual(form.checkout_url, PRODUCTION_CHECKOUT_URL)
+                self.assertEqual(form.fields["TotalAmount"], str(amount))
+                if amount == 88:
+                    with self.factory.begin() as session:
+                        row = session.get(Order, order.order_id)
+                        row.created_at = now - timedelta(hours=3)
+                        row.expires_at = now - timedelta(hours=1)
+                    self.assertEqual(attempt(1001).amount, 99)
+                fields = {
+                    "MerchantID": config.merchant_id,
+                    "MerchantTradeNo": form.fields["MerchantTradeNo"],
+                    "TradeAmt": str(amount), "TradeNo": f"SyntheticPromo{amount}",
+                    "RtnCode": "1", "PaymentType": "Credit_CreditCard", "SimulatePaid": "0",
+                    "PaymentDate": now.astimezone(ZoneInfo("Asia/Taipei")).strftime("%Y/%m/%d %H:%M:%S"),
+                }
+                def receive(payload):
+                    signed = payload | {"CheckMacValue": check_mac_value(payload, config)}
+                    async def body():
+                        return {"type": "http.request", "body": urlencode(signed).encode(), "more_body": False}
+                    req = Request({"type": "http", "method": "POST",
+                                   "headers": [(b"content-type", b"application/x-www-form-urlencoded")]}, body)
+                    return asyncio.run(receive_ecpay_production_result(req)).body
+                with patch.dict(os.environ, {"ECPAY_PRODUCTION_CHECKOUT_ENABLED": "0"}):
+                    with self.assertRaises(HTTPException) as mismatch:
+                        receive(fields | {"TradeAmt": "199"})
+                    self.assertEqual(mismatch.exception.status_code, 409)
+                    self.assertEqual(receive(fields), b"1|OK")
+                    self.assertEqual(receive(fields), b"1|OK")
+                with self.factory.begin() as session:
+                    ent = session.scalar(select(Entitlement).where(Entitlement.source_order_id == order.order_id))
+                    self.assertEqual(ent.status, "active")
+                    device_id, credential = self._synthetic_refund_device(session, ent.id, now)
+                    ent_id = ent.id
+                with self.factory() as session:
+                    self.assertIsNotNone(verify_online_access(session, device_id, credential, now))
+                evidence = RefundEvidence(order_id=order.order_id, merchant_id=config.merchant_id,
+                    merchant_trade_no=fields["MerchantTradeNo"], provider_trade_no=fields["TradeNo"],
+                    amount=amount, currency="TWD", reference=f"promo-pending-{amount}",
+                    outcome="pending", requested_at=now, evidence_at=now)
+                with self.assertRaises(ValueError):
+                    record_refund(self.factory, config, evidence.model_copy(update={"amount": 199}), "synthetic", now)
+                self.assertEqual(record_refund(self.factory, config, evidence, "synthetic", now),
+                                 "eligible_dry_run")
+                self.assertEqual(record_refund(self.factory, config, evidence, "synthetic", now, apply=True),
+                                 "refund_pending")
+                with self.factory() as session:
+                    self.assertIsNone(verify_online_access(session, device_id, credential, now))
+                confirmed = evidence.model_copy(update={"reference": f"promo-confirmed-{amount}", "outcome": "confirmed"})
+                self.assertEqual(record_refund(self.factory, config, confirmed, "synthetic", now, apply=True), "refunded")
+                self.assertEqual(record_refund(self.factory, config, confirmed, "synthetic", now), "already_recorded")
+                with self.factory() as session:
+                    self.assertEqual(session.get(Entitlement, ent_id).status, "revoked")
+                    self.assertIsNone(verify_online_access(session, device_id, credential, now))
+            self.assertEqual(json.loads(pricing_quote().body)["first10_remaining"], 0)
+            self.assertEqual(attempt(1002).amount, 99)
+
     def test_migration_constraints_and_two_concurrent_grants(self):
         inspector = inspect(self.engine)
         self.assertEqual(
@@ -728,10 +879,13 @@ finally:
                         status = reconcile_refund.main()
                     return status, json.loads(log.getvalue())
 
+                with self.factory() as session:
+                    audit_count_before = session.scalar(select(func.count()).select_from(RefundEvent))
                 self.assertEqual(operate(evidence), (0, {"result": "eligible_dry_run"}))
                 with self.factory() as session:
                     self.assertEqual(session.get(Order, order_id).status, "paid")
-                    self.assertEqual(session.scalar(select(func.count()).select_from(RefundEvent)), 0)
+                    self.assertEqual(session.scalar(select(func.count()).select_from(RefundEvent)), audit_count_before)
+                    self.assertEqual(session.scalar(select(func.count()).select_from(RefundEvent).where(RefundEvent.order_id == order_id)), 0)
                 for changes in ({"amount": 1}, {"merchant_id": "123"}, {"provider_trade_no": "Other"},
                                 {"requested_at": now - timedelta(days=10), "evidence_at": now}):
                     self.assertEqual(operate(evidence.model_copy(update=changes), apply=True)[0], 1)
