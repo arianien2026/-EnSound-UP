@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import posthog from 'posthog-js'
 import { BuyerPanel, DeviceLimitAlert } from './payment/BuyerPanel'
 import { useBuyer } from './payment/useBuyer'
-import { initialClaim } from './payment/bootstrap'
+import { initialClaim, initialResume } from './payment/bootstrap'
 import { lookupCmudictWord } from './pronunciation/cmudictLookup'
 import type { WordPronunciation } from './pronunciation/pronunciationTypes'
 
@@ -310,8 +310,8 @@ type FreeUsage = {
   questions: number
 }
 
-const FREE_TRIAL_LIMIT = 3
 const FREE_USAGE_KEY = 'ensound-free-usage'
+const FREE_TRIAL_LIMIT = 3
 
 export default function App() {
 const buyer = useBuyer()
@@ -320,8 +320,12 @@ const authorizationOnHold = buyer.authorization === 'verifying' || buyer.authori
 type PaywallReason = 'repeat' | 'questions' | null
 
 const [paywallReason, setPaywallReason] = useState<PaywallReason>(null)
-  const [showProductInfo, setShowProductInfo] = useState(Boolean(initialClaim) || Boolean(buyer.client?.state.orderId))
-  const [legalPage, setLegalPage] = useState<'terms' | 'refund' | 'privacy' | null>(null)
+  const [showProductInfo, setShowProductInfo] = useState(Boolean(initialClaim || initialResume) || Boolean(buyer.client?.state.orderId))
+  // A hosted Stage order is restored asynchronously from the verified scope.
+  const restoredOrder = buyer.client?.state.orderId
+  useEffect(() => { if (restoredOrder && !isFull) setShowProductInfo(true) }, [restoredOrder])
+
+  const [legalPage, setLegalPage] = useState<'terms' | 'refund' | 'privacy' | 'contact' | null>(null)
 
   const [freeUsage, setFreeUsage] = useState<FreeUsage>(() => {
     const saved = window.localStorage.getItem(FREE_USAGE_KEY)
@@ -368,6 +372,12 @@ const [paywallReason, setPaywallReason] = useState<PaywallReason>(null)
   const [showVowelBasicsTranslations, setShowVowelBasicsTranslations] = useState(false)
   const isZh = uiLang === 'zh-TW'
   const t = (zh: string, en: string) => (isZh ? zh : en)
+  // Presentation only: FULL styling is derived from verified buyer state.
+  const accessButtonState = isFull ? 'full' : authorizationOnHold ? 'checking' : 'free'
+  const accessButtonLabel = accessButtonState === 'full'
+    ? t('✓ 管理完整版', '✓ Manage Full Access')
+    : accessButtonState === 'checking' ? (buyer.authorization === 'unavailable' ? t('重新驗證授權', 'Recheck access') : t('正在驗證授權…', 'Verifying access…')) : t('解鎖完整版', 'Unlock Full')
+
 
   function VowelWordMeaning({ word, inline = false }: { word: string; inline?: boolean }) {
     if (!isZh) return null
@@ -413,9 +423,6 @@ const [paywallReason, setPaywallReason] = useState<PaywallReason>(null)
     setUiLang(lang)
     window.localStorage.setItem('ensound-ui-lang', lang)
   }
-
-  const accessActionLabel = isFull ? t('管理完整版', 'Manage Full Access')
-    : authorizationOnHold ? t('購買與啟用', 'Purchase and access') : t('解鎖完整版', 'Unlock Full')
 
   function tryUseRepeat() {
     if (authorizationOnHold) return false
@@ -484,7 +491,7 @@ function renderPaywall() {
             setShowProductInfo(true)
           }}
         >
-          {accessActionLabel}
+          {isFull ? t('管理完整版', 'Manage Full Access') : t('解鎖完整版', 'Unlock Full')}
         </button>
 
         <button
@@ -1017,17 +1024,17 @@ function nextChallengeQuestion() {
                 <div className="header-utility-links">
                   <button
                     type="button"
-                    className="upgrade-full-button"
+                    className="upgrade-full-button" data-access-state={accessButtonState}
                     onClick={() => setShowProductInfo(true)}
                   >
-                    {accessActionLabel}
+                    {accessButtonLabel}
                   </button>
                   <a href="https://forms.gle/saW24XFSynYDiFW59" target="_blank" rel="noreferrer">
                     {t('意見回饋','Feedback')}
                   </a>
-                  <a href="mailto:uptools.support@gmail.com">
+                  <button className="contact-link" type="button" onClick={() => setLegalPage('contact')}>
                     {t('聯絡我們','Contact')}
-                  </a>
+                  </button>
                 </div>
               </div>
               <p className="tagline">Lab — test two-vowel contrasts before we build the course.</p>
@@ -1253,60 +1260,11 @@ function nextChallengeQuestion() {
               ×
             </button>
           </div>
-          <p className="eyebrow" style={{ marginBottom: '6px' }}>
-            {t('EnSound UP Web 完整版', 'EnSound UP Web Full')}
-          </p>
-          <h2 style={{ margin: '0 0 12px' }}>
-            {t('英文發音與母音辨識練習工具', 'English pronunciation and vowel listening practice')}
-          </h2>
-          <p style={{ margin: '0 0 8px' }}>
-            {t('正式售價 ', 'Regular price ')}<strong>NT$199</strong>
-          </p>
-          <p style={{ margin: '0 0 12px' }}>
-            <strong>{t('實際金額以建立的訂單為準', 'Final price is shown in your order')}</strong>
-          </p>
-          <p style={{ margin: '0 0 18px' }}>
-            {t(
-              '一次買斷 EnSound UP Web 完整版。基礎聆聽功能免費使用；完整版提供完整練習與無限 Repeat。',
-              'One-time purchase for EnSound UP Web Full. Basic listening stays free; Full unlocks complete practice and unlimited Repeat.',
-            )}
-          </p>
-
-          <div
-            style={{
-              margin: '0 0 18px',
-              padding: '16px',
-              borderRadius: '14px',
-              background: '#f7f9ff',
-              textAlign: 'left',
-            }}
-          >
-            <p style={{ margin: '0 0 5px', fontWeight: 700 }}>
-              {t('付款方式', 'Payment')}
-            </p>
-            <p style={{ margin: '0 0 14px', fontSize: '0.92rem', lineHeight: 1.6 }}>
-              {import.meta.env.MODE === 'production-site'
-                ? t('線上付款由綠界科技提供。', 'Online payment is provided by ECPay.')
-                : t('綠界測試付款。', 'ECPay test checkout.')}
-            </p>
-
-            <p style={{ margin: '0 0 5px', fontWeight: 700 }}>
-              {t('退款說明', 'Refunds')}
-            </p>
-            <p style={{ margin: 0, fontSize: '0.92rem', lineHeight: 1.6 }}>
-              {t(
-                '購買後 7 日內可聯絡客服提出退款申請。退款申請登記後，完整版使用權將停止。',
-                'You may contact support to request a refund within 7 days of purchase. Full access is suspended when the refund request is recorded.',
-              )}
-            </p>
-          </div>
-
-          {buyer.client ? <BuyerPanel client={buyer.client} /> :
+          {buyer.client ? <BuyerPanel client={buyer.client} initialPurchase={Boolean(initialResume)} isZh={isZh} onClose={() => setShowProductInfo(false)} /> :
             <p role="status">{t('目前無法連接授權服務，請稍後重試。', 'Access service is unavailable. Please try again later.')}</p>}
-          <p style={{ margin: 0, fontSize: '0.92rem' }}>
-            {t('客服：', 'Support: ')}
-            <a href="mailto:uptools.support@gmail.com">uptools.support@gmail.com</a>
-          </p>
+          <div className="buyer-contact-entry">
+            <button className="contact-link" type="button" onClick={() => setLegalPage('contact')}>{t('聯絡我們', 'Contact')}</button>
+          </div>
         </section>
       </div>
     )
@@ -1317,6 +1275,7 @@ function nextChallengeQuestion() {
     if (!legalPage) return null
 
     const content = {
+      contact: { title: t('聯絡我們', 'Contact'), body: <SupportContact /> },
       terms: {
         title: t('服務條款', 'Terms of Service'),
         body: isZh ? (
@@ -1350,7 +1309,7 @@ function nextChallengeQuestion() {
             <p>EnSound UP Web 完整版提供購買後 7 日內申請退款的服務政策。</p>
             <h3>如何申請</h3>
             <p>請於購買後 7 日內寄信至 uptools.support@gmail.com，並提供足以確認訂單的購買 Email 或相關訂單資訊。請勿以 Email 傳送信用卡完整卡號或其他不必要的敏感資料。</p>
-            <h3>退款申請登記後</h3>
+            <h3>退款完成後</h3>
             <p>退款申請登記後，該筆購買的 EnSound UP Web 完整版使用權將停止。若日後重新購買，將依重新購買當時的售價與活動條件計算。</p>
             <p>本退款政策不限制依法不得排除或限制的消費者權利。</p>
           </>
@@ -1359,7 +1318,7 @@ function nextChallengeQuestion() {
             <p>EnSound UP Web Full offers a service policy allowing refund requests within 7 days of purchase.</p>
             <h3>How to request a refund</h3>
             <p>Email uptools.support@gmail.com within 7 days of purchase and provide the purchase email or order information needed to identify the transaction. Do not email full card numbers or other unnecessary sensitive information.</p>
-            <h3>After a refund request is recorded</h3>
+            <h3>After a refund</h3>
             <p>Access to the EnSound UP Web Full purchase is suspended when the refund request is recorded. A later repurchase will use the price and promotion available at that time.</p>
             <p>This policy does not limit consumer rights that cannot legally be excluded or restricted.</p>
           </>
@@ -1407,6 +1366,26 @@ function nextChallengeQuestion() {
     )
   }
 
+  function SupportContact() {
+    const description = <>
+      <p>{t('EnSound UP 是一人獨立開發與維護的小作品 🌱', 'EnSound UP is a small project independently developed and maintained by one person 🌱')}</p>
+      <p>{t('由於平時仍有正職工作，訊息可能無法即時回覆，還請給我一點時間。', 'I also have a full-time job, so I may not reply immediately. Thank you for your patience.')}</p>
+      <p>{t('如果遇到購買或使用上的問題，歡迎透過 LINE 官方帳號聯絡我。', 'If you have questions about purchasing or using EnSound UP, please contact me through our official LINE account.')}</p>
+      <p>{t('我看到後會盡快回覆你！✨', 'I will reply as soon as I can after seeing your message! ✨')}</p>
+    </>
+    return <section className="support-contact"
+      aria-label={t('客服與問題回報', 'Support and issue reports')}>
+      <h3>{t('💬 客服與問題回報', '💬 Support and issue reports')}</h3>
+      <div className="support-contact-copy">{description}</div>
+      <a className="support-line-link" href="https://line.me/R/ti/p/@866nvzme" target="_blank" rel="noopener noreferrer">
+        {t('UP Tools 官方 LINE 客服', 'UP Tools official LINE support')}
+      </a>
+      <p className="support-line-id">LINE ID：@866nvzme</p>
+      <p className="support-email-note">{t('退款申請及交易相關問題，請透過 Email 聯繫。', 'For refund requests and transaction issues, please contact us by email.')}</p>
+      <a className="support-email" href="mailto:uptools.support@gmail.com">uptools.support@gmail.com</a>
+    </section>
+  }
+
   function SiteFooter() {
     return (
       <>
@@ -1419,7 +1398,7 @@ function nextChallengeQuestion() {
             <span aria-hidden="true">｜</span>
             <button type="button" onClick={() => setLegalPage('privacy')}>{t('隱私權政策', 'Privacy Policy')}</button>
             <span aria-hidden="true">｜</span>
-            <a href="mailto:uptools.support@gmail.com">{t('聯絡我們', 'Contact')}</a>
+            <button className="contact-link" type="button" onClick={() => setLegalPage('contact')}>{t('聯絡我們', 'Contact')}</button>
           </nav>
         </footer>
         <LegalModal />
@@ -1430,27 +1409,7 @@ function nextChallengeQuestion() {
   function MainNav({ active }: { active: 'sentence' | 'vowel' | 'vowelBasics' | 'consonant' | 'consonantTest' | 'guided' | 'choose2' | 'lab' | 'level2' }) {
     return (
     <>
-    <div aria-live="polite" className={`access-summary ${isFull ? 'access-summary-full' : ''}`}>
-      {buyer.authorization === 'verifying' ? <>
-        <strong>正在驗證完整版授權… / Verifying Full Access…</strong>
-        <span>首次連線可能需要較長時間，請稍候。 / The first connection may take longer. Please wait.</span>
-      </> : buyer.authorization === 'unavailable' ? <>
-        <strong>暫時無法驗證授權 / Authorization temporarily unavailable</strong>
-        <span>請稍後重試，連線失敗不代表付費資格已取消。 / Please try again later. A connection failure does not mean your paid access has been revoked.</span>
-        <button type="button" className="mode-button" onClick={() => void buyer.client?.revalidate(true)}>
-          重新驗證此裝置 / Recheck this device
-        </button>
-      </> : isFull ? <>
-        <strong>完整版 / FULL ACCESS</strong>
-        <span>完整版已啟用 / Full Access activated.</span>
-      </> : <>
-        <strong>免費版 / FREE</strong>
-        <span>剩餘試做額度 / Remaining free attempts</span>
-        <span>題目 / Questions {Math.max(0, FREE_TRIAL_LIMIT - freeUsage.questions)}/{FREE_TRIAL_LIMIT}</span>
-        <span>重複播放 / Repeat {Math.max(0, FREE_TRIAL_LIMIT - freeUsage.repeat)}/{FREE_TRIAL_LIMIT}</span>
-      </>}
-    </div>
-    {buyer.deviceLimit && !showProductInfo && <DeviceLimitAlert notice={buyer.deviceLimit}
+    {buyer.deviceLimit && !showProductInfo && <DeviceLimitAlert notice={buyer.deviceLimit} isZh={isZh}
       onManage={() => setShowProductInfo(true)} onDismiss={() => buyer.client?.dismissDeviceLimit()} />}
     <div className="mode-switch">
       <button className={`mode-button ${active === 'sentence' ? 'active' : ''}`} onClick={() => {
@@ -1639,17 +1598,17 @@ function nextChallengeQuestion() {
                 <div className="header-utility-links">
                   <button
                     type="button"
-                    className="upgrade-full-button"
+                    className="upgrade-full-button" data-access-state={accessButtonState}
                     onClick={() => setShowProductInfo(true)}
                   >
-                    {accessActionLabel}
+                    {accessButtonLabel}
                   </button>
                   <a href="https://forms.gle/saW24XFSynYDiFW59" target="_blank" rel="noreferrer">
                     {t('意見回饋','Feedback')}
                   </a>
-                  <a href="mailto:uptools.support@gmail.com">
+                  <button className="contact-link" type="button" onClick={() => setLegalPage('contact')}>
                     {t('聯絡我們','Contact')}
-                  </a>
+                  </button>
                 </div>
               </div>
               <p className="tagline">{t('選擇兩個想練習的母音。','Choose the two vowel sounds you want to train.')}</p>
@@ -1809,11 +1768,7 @@ function nextChallengeQuestion() {
                if (answered) {
   speakChoose(item.word)
 } else {
-  if (authorizationOnHold) return
-  if (!tryUseQuestion()) {
-    setChoosePhase('compare')
-    return
-  }
+  if (!tryUseQuestion()) return
 
   setChooseAnswer(i as 0|1)
 
@@ -1845,7 +1800,7 @@ if (chooseQuestion >= 5) {
             </div>
           })()}
 
-          {lib && choosePhase==='result'&&<div className="level-result"><p className="eyebrow">{t('練習完成','Practice complete')}</p><h1>{chooseScore} / 6</h1><div className="result-actions"><button className="challenge-action-button" onClick={()=>setChoosePhase('compare')}>{t('← 再比較一次','← Compare again')}</button><button className="challenge-action-button" onClick={()=>{if (!canUseQuestion()) return; setChooseQuestion(0);setChooseScore(0);setChooseAnswer(null);setChooseHasListened(false);setChooseTarget(Math.random()<.5?0:1);setChoosePhase('challenge')}}>{t('重新挑戰','Retry Challenge')}</button></div>{paywallReason === 'questions' && renderPaywall()}</div>}
+          {lib && choosePhase==='result'&&<div className="level-result"><p className="eyebrow">{t('練習完成','Practice complete')}</p><h1>{chooseScore} / 6</h1><div className="result-actions"><button className="challenge-action-button" onClick={()=>setChoosePhase('compare')}>{t('← 再比較一次','← Compare again')}</button><button className="challenge-action-button" onClick={()=>{if (!canUseQuestion()) return setChooseQuestion(0);setChooseScore(0);setChooseAnswer(null);setChooseHasListened(false);setChooseTarget(Math.random()<.5?0:1);setChoosePhase('challenge')}}>{t('重新挑戰','Retry Challenge')}</button></div>{paywallReason === 'questions' && renderPaywall()}</div>}
         </section>
         <SiteFooter />
     </main>
@@ -2014,17 +1969,17 @@ if (chooseQuestion >= 5) {
                 <div className="header-utility-links">
                   <button
                     type="button"
-                    className="upgrade-full-button"
+                    className="upgrade-full-button" data-access-state={accessButtonState}
                     onClick={() => setShowProductInfo(true)}
                   >
-                    {accessActionLabel}
+                    {accessButtonLabel}
                   </button>
                   <a href="https://forms.gle/saW24XFSynYDiFW59" target="_blank" rel="noreferrer">
                     {t('意見回饋','Feedback')}
                   </a>
-                  <a href="mailto:uptools.support@gmail.com">
+                  <button className="contact-link" type="button" onClick={() => setLegalPage('contact')}>
                     {t('聯絡我們','Contact')}
-                  </a>
+                  </button>
                 </div>
               </div><p className="tagline">{t('找出你最需要加強的母音組合。', 'Find which vowel contrasts need more practice.')}</p></div></header>
       <MainNav active="level2" />
@@ -2072,12 +2027,7 @@ if (chooseQuestion >= 5) {
               onClick={()=>{
                 if(answered){playL2Word(item.word);return}
                 const selectedIndex=TEST_BANK.findIndex((candidate)=>candidate.vowel===item.vowel&&candidate.word===item.word)
-                if (authorizationOnHold) return
-                if (!tryUseQuestion()) {
-                  setDiagStarted(false)
-                  setDiagListened(false)
-                  return
-                }
+                if (!tryUseQuestion()) return
                 setDiagAnswer(selectedIndex)
                 if(item.vowel===targetItem.vowel)setDiagScore(s=>s+1)
                 else {
@@ -2110,6 +2060,7 @@ if (chooseQuestion >= 5) {
             <button className="next-primary" onClick={()=>{
               if (authorizationOnHold) return
               if (diagQuestion !== 9 && !canUseQuestion()) {
+                setPaywallReason('questions')
                 setDiagStarted(false)
                 setDiagAnswer(null)
                 setDiagListened(false)
@@ -2157,17 +2108,17 @@ if (chooseQuestion >= 5) {
                 <div className="header-utility-links">
                   <button
                     type="button"
-                    className="upgrade-full-button"
+                    className="upgrade-full-button" data-access-state={accessButtonState}
                     onClick={() => setShowProductInfo(true)}
                   >
-                    {accessActionLabel}
+                    {accessButtonLabel}
                   </button>
                   <a href="https://forms.gle/saW24XFSynYDiFW59" target="_blank" rel="noreferrer">
                     {t('意見回饋','Feedback')}
                   </a>
-                  <a href="mailto:uptools.support@gmail.com">
+                  <button className="contact-link" type="button" onClick={() => setLegalPage('contact')}>
                     {t('聯絡我們','Contact')}
-                  </a>
+                  </button>
                 </div>
               </div>
               <p className="tagline">{t('專注聆聽音標的差異。','Hear the vowel, not the consonants.')}</p>
@@ -2398,13 +2349,16 @@ if (chooseQuestion >= 5) {
     const question = consonantTestQuestions[consonantTestIndex]
     const pair = question && CONSONANT_PAIRS[question.pairIndex]
     const target = pair?.sounds[question.targetIndex]
-    const done = consonantTestQuestions.length > 0 && consonantTestIndex >= consonantTestQuestions.length
+    const done = consonantTestIndex >= 10
     return <main className="app-shell"><section className="app-card vowel-test-card consonant-test-card">
       <header className="header"><div><div className="brand-row">
         <div className="brand">EnSound <span>UP</span></div>
         <div className="language-switch" aria-label={t('語言', 'Language')}>
           <button className={uiLang === 'zh-TW' ? 'active' : ''} onClick={() => changeUiLang('zh-TW')}>繁中</button>
           <button className={uiLang === 'en' ? 'active' : ''} onClick={() => changeUiLang('en')}>EN</button>
+        </div>
+        <div className="header-utility-links">
+          <button type="button" className="upgrade-full-button" data-access-state={accessButtonState} onClick={() => setShowProductInfo(true)}>{accessButtonLabel}</button>
         </div>
       </div><p className="tagline">{t('聆聽並辨認子音。', 'Listen and identify consonants.')}</p></div></header>
       <MainNav active="consonantTest" />
@@ -2437,11 +2391,7 @@ if (chooseQuestion >= 5) {
               className={`${correct ? 'answer-correct' : wrong ? 'answer-wrong' : ''} ${!consonantTestListened ? 'locked' : ''}`}
               onClick={() => {
                 if (answered) return
-                if (authorizationOnHold) return
-                if (!tryUseQuestion()) {
-                  setConsonantTestQuestions([])
-                  return
-                }
+                if (!tryUseQuestion()) return
                 setConsonantTestAnswer(sound)
                 if (sound === target.sound) setConsonantTestScore((score) => score + 1)
                 else setConsonantTestMisses((misses) => [...misses, question.pairIndex])
@@ -2463,7 +2413,7 @@ if (chooseQuestion >= 5) {
             <button className="next-primary" onClick={() => {
               if (authorizationOnHold) return
               if (consonantTestIndex !== 9 && !canUseQuestion()) {
-                setConsonantTestQuestions([]); return
+                setPaywallReason('questions'); setConsonantTestQuestions([]); return
               }
               setConsonantTestIndex((index) => index + 1)
               setConsonantTestAnswer(null)
@@ -2510,9 +2460,9 @@ if (chooseQuestion >= 5) {
                   <button className={uiLang === 'en' ? 'active' : ''} onClick={() => changeUiLang('en')}>EN</button>
                 </div>
                 <div className="header-utility-links">
-                  <button type="button" className="upgrade-full-button" onClick={() => setShowProductInfo(true)}>{accessActionLabel}</button>
+                  <button type="button" className="upgrade-full-button" data-access-state={accessButtonState} onClick={() => setShowProductInfo(true)}>{accessButtonLabel}</button>
                   <a href="https://forms.gle/saW24XFSynYDiFW59" target="_blank" rel="noreferrer">{t('意見回饋', 'Feedback')}</a>
-                  <a href="mailto:uptools.support@gmail.com">{t('聯絡我們', 'Contact')}</a>
+                  <button className="contact-link" type="button" onClick={() => setLegalPage('contact')}>{t('聯絡我們', 'Contact')}</button>
                 </div>
               </div>
               <p className="tagline">{t('專注聆聽子音的差異。', 'Focus on the difference between consonant sounds.')}</p>
@@ -2574,7 +2524,7 @@ if (chooseQuestion >= 5) {
                 setConsonantAnswer(null)
                 setConsonantPhase('challenge')
               }}>{t('開始挑戰 →', 'Start Challenge →')}</button>
-              <button className="secondary-test-button" onClick={() => { setConsonantTestQuestions([]); setPaywallReason(null); setScreen('consonantTest') }}>{t('子音綜合測驗 · 10 題 →', 'Consonant Comprehensive Test · 10 →')}</button>
+              <button className="secondary-test-button consonant-test-cta" onClick={() => { setConsonantTestQuestions([]); setPaywallReason(null); setScreen('consonantTest') }}>{t('子音綜合測驗 · 10 題 →', 'Consonant Comprehensive Test · 10 →')}</button>
               {(paywallReason === 'repeat' || paywallReason === 'questions') && renderPaywall()}
             </>
           ) : consonantPhase === 'challenge' ? (
@@ -2690,11 +2640,11 @@ if (chooseQuestion >= 5) {
                   <button className={uiLang === 'en' ? 'active' : ''} onClick={() => changeUiLang('en')}>EN</button>
                 </div>
                 <div className="header-utility-links">
-                  <button type="button" className="upgrade-full-button" onClick={() => setShowProductInfo(true)}>
-                    {accessActionLabel}
+                  <button type="button" className="upgrade-full-button" data-access-state={accessButtonState} onClick={() => setShowProductInfo(true)}>
+                    {accessButtonLabel}
                   </button>
                   <a href="https://forms.gle/saW24XFSynYDiFW59" target="_blank" rel="noreferrer">{t('意見回饋','Feedback')}</a>
-                  <a href="mailto:uptools.support@gmail.com">{t('聯絡我們','Contact')}</a>
+                  <button className="contact-link" type="button" onClick={() => setLegalPage('contact')}>{t('聯絡我們','Contact')}</button>
                 </div>
               </div>
               <p className="tagline">{t('一個字母，多種發音。', 'One letter. Many sounds.')}</p>
@@ -2775,17 +2725,17 @@ if (chooseQuestion >= 5) {
                 <div className="header-utility-links">
                   <button
                     type="button"
-                    className="upgrade-full-button"
+                    className="upgrade-full-button" data-access-state={accessButtonState}
                     onClick={() => setShowProductInfo(true)}
                   >
-                    {accessActionLabel}
+                    {accessButtonLabel}
                   </button>
                   <a href="https://forms.gle/saW24XFSynYDiFW59" target="_blank" rel="noreferrer">
                     {t('意見回饋','Feedback')}
                   </a>
-                  <a href="mailto:uptools.support@gmail.com">
+                  <button className="contact-link" type="button" onClick={() => setLegalPage('contact')}>
                     {t('聯絡我們','Contact')}
-                  </a>
+                  </button>
                 </div>
               </div>
               <p className="tagline">{t('一個字母，多種發音。', 'One letter. Many sounds.')}</p>
@@ -2883,17 +2833,17 @@ if (chooseQuestion >= 5) {
                 <div className="header-utility-links">
                   <button
                     type="button"
-                    className="upgrade-full-button"
+                    className="upgrade-full-button" data-access-state={accessButtonState}
                     onClick={() => setShowProductInfo(true)}
                   >
-                    {accessActionLabel}
+                    {accessButtonLabel}
                   </button>
                   <a href="https://forms.gle/saW24XFSynYDiFW59" target="_blank" rel="noreferrer">
                     {t('意見回饋','Feedback')}
                   </a>
-                  <a href="mailto:uptools.support@gmail.com">
+                  <button className="contact-link" type="button" onClick={() => setLegalPage('contact')}>
                     {t('聯絡我們','Contact')}
-                  </a>
+                  </button>
                 </div>
               </div>
             <p className="tagline">{t('點選單字，聽清楚發音。','Tap a word. Hear it clearly.')}</p>

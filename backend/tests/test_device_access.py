@@ -15,12 +15,12 @@ from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 from sqlalchemy.orm import sessionmaker
 
-from app.api.access import RegisterDeviceRequest, online_entitlement_status, register_claimed_device
+from app.api.access import RegisterDeviceRequest, online_entitlement_status, register_claimed_device, renew_entitlement_status
 from app.database import Base
 from app.models import AuthorizedDevice, EmailClaimSession, Entitlement, Order
 from app.services.device_access import (
     DeviceLimitReached, IneligibleAccess, InvalidClaimSession, ONLINE_CREDENTIAL_LIFETIME,
-    register_device, verify_online_access,
+    register_device, verify_online_access, renew_online_access, update_device_profile,
 )
 from app.services.pricing import PRODUCT_CODE
 
@@ -67,6 +67,37 @@ class DeviceAccessTests(unittest.TestCase):
             result = register_device(session, token, device_id, now or self.now)
         return device_id, result
 
+    def test_profile_updates_only_verified_current_browser_and_preserves_entitlement(self):
+        old_id, old = self.register(self.claim())
+        other_id, other = self.register(self.claim())
+        third_id = uuid4()
+        token = self.claim()
+        with self.factory.begin() as session:
+            third = register_device(session, token, third_id, self.now,
+                                    {"device_type": "ipad", "browser_name": "safari"})
+        with self.factory.begin() as session:
+            result = update_device_profile(session, old_id, old.credential, self.now,
+                                           {"device_type": "windows", "browser_name": "chrome", "nickname": "Home ASUS"})
+            self.assertEqual(result.occupied, 3)
+            self.assertEqual(result.credential_expires_at, old.credential_expires_at)
+            self.assertEqual(sum(d["current"] for d in result.devices), 1)
+            self.assertTrue(any(d["nickname"] == "Home ASUS" and d["current"] for d in result.devices))
+            self.assertTrue(any(d["device_type"] == "ipad" and not d["current"] for d in result.devices))
+            self.assertTrue(any(d["device_type"] is None and not d["current"] for d in result.devices))
+            self.assertIsNone(update_device_profile(session, other_id, old.credential, self.now,
+                                                   {"device_type": "android", "browser_name": "edge", "nickname": "spoof"}))
+            self.assertEqual(verify_online_access(session, other_id, other.credential, self.now).occupied, 3)
+            self.assertEqual(verify_online_access(session, third_id, third.credential, self.now).occupied, 3)
+        with self.factory.begin() as session:
+            order = session.get(Order, self.order_id)
+            order.status = "refund_pending"
+        with self.factory.begin() as session:
+            self.assertIsNone(update_device_profile(session, old_id, old.credential, self.now,
+                                                   {"device_type": "windows", "browser_name": "chrome", "nickname": "denied"}))
+        with self.factory() as session:
+            actual = session.scalar(select(AuthorizedDevice).where(AuthorizedDevice.device_id == old_id))
+            self.assertEqual(actual.nickname, "Home ASUS")
+
     def test_three_devices_allowed_fourth_denied_without_consuming_claim(self):
         credentials = [self.register(self.claim()) for _ in range(3)]
         self.assertEqual(len({item[0] for item in credentials}), 3)
@@ -106,6 +137,61 @@ class DeviceAccessTests(unittest.TestCase):
             self.assertIsNotNone(verify_online_access(session, device_id, second.credential, self.now))
             self.assertEqual(session.scalar(select(func.count()).select_from(AuthorizedDevice)), 1)
 
+    def test_rolling_renewal_across_90_days_keeps_same_device_and_credential(self):
+        device_id, issued = self.register(self.claim())
+        expiry = issued.credential_expires_at
+        for day in (1, 22, 23, 46, 69, 92):
+            moment = self.now + timedelta(days=day)
+            with self.factory.begin() as session:
+                result = renew_online_access(session, device_id, issued.credential, moment)
+                self.assertIsNotNone(result)
+                if expiry - moment <= timedelta(days=7):
+                    expiry = moment + ONLINE_CREDENTIAL_LIFETIME
+                self.assertEqual(result.credential_expires_at, expiry)
+                device = session.scalar(select(AuthorizedDevice))
+                self.assertEqual(device.credential_hash, hashlib.sha256(issued.credential.encode()).hexdigest())
+                self.assertEqual(session.scalar(select(func.count()).select_from(AuthorizedDevice)), 1)
+
+    def test_renewal_never_revives_expired_or_invalid_credentials(self):
+        device_id, issued = self.register(self.claim())
+        with self.factory.begin() as session:
+            for identifier, secret, moment in (
+                (device_id, issued.credential, issued.credential_expires_at),
+                (device_id, "z"*43, self.now),
+                (uuid4(), issued.credential, self.now),
+            ):
+                self.assertIsNone(renew_online_access(session, identifier, secret, moment))
+            self.assertEqual(session.scalar(select(AuthorizedDevice)).credential_expires_at.replace(tzinfo=timezone.utc), issued.credential_expires_at)
+
+    def test_renewal_denies_pending_refund_and_released_device(self):
+        device_id, issued = self.register(self.claim())
+        soon = self.now + timedelta(days=25)
+        with self.factory.begin() as session:
+            session.get(Order, self.order_id).status = "refund_pending"
+        with self.factory.begin() as session:
+            self.assertIsNone(renew_online_access(session, device_id, issued.credential, soon))
+            session.get(Order, self.order_id).status = "paid"
+            session.scalar(select(AuthorizedDevice)).revoked_at = soon
+        with self.factory.begin() as session:
+            self.assertIsNone(renew_online_access(session, device_id, issued.credential, soon))
+
+    def test_renew_endpoint_commits_and_status_remains_read_only(self):
+        device_id, issued = self.register(self.claim())
+        with self.factory.begin() as session:
+            row = session.scalar(select(AuthorizedDevice))
+            row.credential_expires_at = self.now + timedelta(days=1)
+        kwargs = dict(authorization="Bearer " + issued.credential, x_device_id=str(device_id))
+        with patch("app.api.access.get_session_factory", return_value=self.factory):
+            before = json.loads(online_entitlement_status(**kwargs).body)
+            self.assertEqual(datetime.fromisoformat(before["credential_expires_at"]), self.now + timedelta(days=1))
+            renewed = json.loads(renew_entitlement_status(**kwargs).body)
+            self.assertGreater(datetime.fromisoformat(renewed["credential_expires_at"]), self.now + timedelta(days=29))
+            self.assertEqual(json.loads(online_entitlement_status(**kwargs).body), renewed)
+            self.assertEqual(renewed["device_management"]["occupied"], 1)
+            with self.assertRaises(HTTPException) as error:
+                renew_entitlement_status(authorization="Bearer " + "z"*43, x_device_id=str(device_id))
+            self.assertEqual(error.exception.status_code, 401)
+
     def test_invalid_expired_scoped_claim_and_wrong_device_denied(self):
         with self.assertRaises(InvalidClaimSession):
             self.register(secrets.token_urlsafe(32))
@@ -120,7 +206,7 @@ class DeviceAccessTests(unittest.TestCase):
 
     def test_refund_unverified_or_revoked_entitlement_denied(self):
         device_id = uuid4()
-        for location, value in (("order_status", "refunded"), ("order_status", "refund_pending"), ("order_status", "pending"),
+        for location, value in (("order_status", "refunded"), ("order_status", "pending"),
                                 ("email_verified_at", None),
                                 ("provider_trade_no", None), ("entitlement_status", "revoked")):
             with self.subTest(location=location):

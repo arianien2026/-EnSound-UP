@@ -25,6 +25,7 @@ class EmailConfig:
     client_id: str = ""
     client_secret: str = ""
     refresh_token: str = ""
+    language: str = "zh-Hant"
 
 
 def get_email_config() -> EmailConfig:
@@ -78,47 +79,43 @@ def get_email_config() -> EmailConfig:
     return EmailConfig(api_key, sender, base_url, transport, client_id, client_secret, refresh_token)
 
 
+def email_language(value: str | None) -> str:
+    return "en" if (value or "").split(",")[0].lower().startswith("en") else "zh-Hant"
+
+
 def send_verification_email(recipient: str, token: str, config: EmailConfig) -> None:
-    # The fragment is not sent in HTTP requests or normal access logs. The page POSTs it in a body.
-    link = f"{config.base_url}/orders/verify-email#token={quote(token)}"
-    payload = {
-        "from": config.sender,
-        "to": [recipient],
-        "subject": "EnSound UP - Confirm your email",
-        "text": (
-            "Confirm this email address for your EnSound UP purchase/access process.\n"
-            f"Open this link within 30 minutes: {link}\n"
-            "If you did not request this, you can ignore this message."
-        ),
-    }
-    _deliver(payload, config)
+    english = config.language == "en"
+    link = f"{config.base_url}/orders/verify-email{'?lang=en' if english else ''}#token={quote(token)}"
+    _deliver({
+        "from": config.sender, "to": [recipient],
+        "subject": "EnSound UP - Confirm your email" if english else "【EnSound UP】請驗證您的購買信箱",
+        "text": (f"Confirm your purchase email within 30 minutes: {link}\nIf you did not request this, ignore this message."
+                 if english else
+                 f"您好！請在 30 分鐘內開啟以下連結，確認您的購買信箱，並返回 EnSound UP 繼續付款。\n{link}\n若非您本人操作，請忽略此信。"),
+    }, config)
 
 
 def send_claim_email(recipient: str, token: str, config: EmailConfig) -> None:
     link = f"{config.base_url}/access/claim#token={quote(token)}"
+    english = config.language == "en"
     _deliver({
-        "from": config.sender,
-        "to": [recipient],
-        "subject": "EnSound UP - Confirm your access request",
-        "text": (
-            "Use this link to confirm your EnSound UP access request.\n"
-            f"Open it within 15 minutes: {link}\n"
-            "If you did not request this, you can ignore this message."
-        ),
+        "from": config.sender, "to": [recipient],
+        "subject": "EnSound UP - Confirm your access request" if english else "【EnSound UP】您的完整版啟用連結",
+        "text": (f"Activate in the intended regular browser within 15 minutes. If your email app opens a different browser, copy this link and paste it into the intended browser address bar. Each browser uses one slot. Wait at least 10 minutes between access email requests, including for additional devices.\n{link}\nIf you did not request this, ignore this message."
+                 if english else
+                 f"請在想要啟用的一般瀏覽器內，於 15 分鐘內開啟連結並確認啟用。\n【重要】若電子郵件預設開啟其他瀏覽器，請複製下方連結，貼到想要啟用的瀏覽器網址列。每個瀏覽器環境占一個名額。\n新增第二或第三個瀏覽器時，索取啟用信須與上次申請至少間隔 10 分鐘。\n{link}\n若非您本人操作，請忽略此信。"),
     }, config)
 
 
 def send_release_email(recipient: str, token: str, config: EmailConfig) -> None:
     link = f"{config.base_url}/access/release#token={quote(token)}"
+    english = config.language == "en"
     _deliver({
-        "from": config.sender,
-        "to": [recipient],
-        "subject": "EnSound UP - Confirm device release",
-        "text": (
-            "Use this link to confirm a device release request for EnSound UP.\n"
-            f"Open it within 15 minutes: {link}\n"
-            "If you did not request this, you can ignore this message."
-        ),
+        "from": config.sender, "to": [recipient],
+        "subject": "EnSound UP - Confirm device release" if english else "【EnSound UP】請確認您的裝置移除申請",
+        "text": (f"Open this link within 15 minutes to select an unused device: {link}\nIf you did not request this, ignore this message."
+                 if english else
+                 f"請於 15 分鐘內開啟連結，比對裝置名稱與代碼，並選擇不再使用的裝置。寄信本身不會移除裝置。\n{link}\n若非您本人操作，請忽略此信。"),
     }, config)
 
 

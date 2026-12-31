@@ -4,6 +4,7 @@ import os
 import unittest
 from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
+from uuid import uuid4
 
 from fastapi import HTTPException
 
@@ -22,7 +23,7 @@ NOW = datetime(2026, 1, 1, tzinfo=timezone.utc)
 
 
 def pending_order() -> Order:
-    return Order(status="pending", expires_at=NOW + timedelta(hours=2), email_verified_at=None)
+    return Order(id=uuid4(), status="pending", expires_at=NOW + timedelta(hours=2), email_verified_at=None)
 
 
 class FakeSession:
@@ -64,23 +65,16 @@ class VerificationTests(unittest.TestCase):
         self.assertEqual(page.headers["referrer-policy"], "no-referrer")
         self.assertEqual(page.headers["x-content-type-options"], "nosniff")
         self.assertIn("content-security-policy", page.headers)
-        self.assertIn('id="result-zh">正在驗證 Email...', page.body.decode())
-        self.assertIn('id="result-en" lang="en">Verifying your email...', page.body.decode())
-        self.assertEqual(script.headers["cache-control"], "no-store")
-        source = script.body.decode()
-        for line in (
-            "Email 驗證完成",
-            "您的 Email 已確認，可以返回 EnSound UP。",
-            "Email confirmed. You may return to EnSound UP.",
-            "驗證連結無效或已過期",
-            "請重新取得 Email 驗證連結。",
-            "This verification link is invalid or has expired.",
-            "目前無法完成驗證",
-            "請稍後再試。",
-            "Verification is unavailable. Please try again later.",
-        ):
-            with self.subTest(line=line):
-                self.assertIn(line, source)
+        self.assertIn('lang="zh-Hant"', page.body.decode())
+        self.assertIn('正在驗證 Email', page.body.decode())
+        self.assertNotIn('Verifying your email', page.body.decode())
+        english = verification_page("en")
+        self.assertIn('lang="en"', english.body.decode())
+        self.assertIn('Verifying your email', english.body.decode())
+        self.assertNotIn('正在驗證 Email', english.body.decode())
+        self.assertIn('返回 EnSound UP 繼續付款', script.body.decode())
+        self.assertIn('Continue to payment', script.body.decode())
+        self.assertIn("history.replaceState", script.body.decode())
 
     def test_server_issues_random_token_storing_only_digest(self) -> None:
         order = pending_order()
@@ -132,11 +126,11 @@ class VerificationTests(unittest.TestCase):
 
     def test_verify_endpoint_commits_then_rejects_reuse(self) -> None:
         now = datetime.now(timezone.utc)
-        order = Order(status="pending", expires_at=now + timedelta(hours=2))
+        order = Order(id=uuid4(), status="pending", expires_at=now + timedelta(hours=2))
         token = issue_verification_token(order, now)
         session = FakeSession(order)
         with patch("app.api.orders.get_session_factory", return_value=lambda: session):
-            self.assertEqual(verify_email(VerifyEmailRequest(token=token)), {"status": "email_verified"})
+            self.assertEqual(verify_email(VerifyEmailRequest(token=token)), {"status": "email_verified", "order_id": str(order.id)})
             with self.assertRaises(HTTPException) as caught:
                 verify_email(VerifyEmailRequest(token=token))
         self.assertTrue(session.committed)

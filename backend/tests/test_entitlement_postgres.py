@@ -29,6 +29,7 @@ from sqlalchemy.orm import sessionmaker
 from starlette.requests import Request
 
 from app.database import Base
+from app.services.email_delivery import EmailConfig as FixtureEmailConfig
 from app.api.ecpay_return import receive_ecpay_stage_result
 from app.models import AuthorizedDevice, EmailClaimSession, EmailClaimToken, Entitlement, Order
 from app.services.email_claim import EMAIL_MIN_INTERVAL, _count_request, issue_claim_if_eligible, redeem_claim
@@ -146,7 +147,7 @@ class IsolatedPostgresGrantTests(unittest.TestCase):
                "LAUNCH_FIRST10_ENABLED": "1"}
         with patch.dict(os.environ, env, clear=True), patch(
             "app.api.orders.get_session_factory", return_value=self.factory
-        ), patch("app.api.orders.get_email_config"), patch(
+        ), patch("app.api.orders.get_email_config", return_value=FixtureEmailConfig("synthetic","sender@example.com","https://dev.invalid")), patch(
             "app.api.orders.send_verification_email"
         ), patch("app.api.checkout.get_session_factory", return_value=self.factory):
             def attempt(index):
@@ -207,7 +208,7 @@ class IsolatedPostgresGrantTests(unittest.TestCase):
             for module in ("app.api.orders", "app.api.checkout", "app.api.ecpay_return",
                            "app.services.entitlement_grant"):
                 stack.enter_context(patch(module + ".get_session_factory", return_value=self.factory))
-            stack.enter_context(patch("app.api.orders.get_email_config"))
+            stack.enter_context(patch("app.api.orders.get_email_config", return_value=FixtureEmailConfig("synthetic","sender@example.com","https://dev.invalid")))
             delivery = stack.enter_context(patch("app.api.orders.send_verification_email"))
             def attempt(index):
                 return create_order(CreateOrderRequest(
@@ -749,7 +750,7 @@ class IsolatedPostgresGrantTests(unittest.TestCase):
             for module in ("app.api.orders", "app.api.checkout", "app.api.ecpay_return",
                            "app.services.entitlement_grant", "scripts.reconcile_refund"):
                 stack.enter_context(patch(module + ".get_session_factory", return_value=self.factory))
-            stack.enter_context(patch("app.api.orders.get_email_config"))
+            stack.enter_context(patch("app.api.orders.get_email_config", return_value=FixtureEmailConfig("synthetic","sender@example.com","https://dev.invalid")))
             delivery = stack.enter_context(patch("app.api.orders.send_verification_email"))
             stack.enter_context(patch("scripts.reconcile_refund.get_database_url",
                                       return_value=self.engine.url.render_as_string(hide_password=False)))
@@ -769,11 +770,12 @@ from unittest.mock import patch
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from app.api.orders import CreateOrderRequest, create_order
+from app.services.email_delivery import EmailConfig as FixtureEmailConfig
 
 engine = create_engine(os.environ["ENSOUND_3A_ISOLATED_POSTGRES_URL"])
 try:
     with patch("app.api.orders.get_session_factory", return_value=sessionmaker(bind=engine)), \
-         patch("app.api.orders.get_email_config"), \
+         patch("app.api.orders.get_email_config", return_value=FixtureEmailConfig("synthetic","sender@example.com","https://dev.invalid")), \
          patch("app.api.orders.send_verification_email") as send:
         result = create_order(CreateOrderRequest.model_validate_json(sys.argv[1]), sys.argv[2])
         send.assert_not_called()
@@ -800,8 +802,15 @@ finally:
                 self.assertEqual(session.scalar(select(func.count()).select_from(Order).where(
                     Order.purchase_key == request.idempotency_key)), 1)
             verify_email(VerifyEmailRequest(token=delivery.call_args.args[1]))
-            forms = concurrent(lambda: create_stage_checkout(order_id, authorization=auth))
-            self.assertTrue(all(form == forms[0] for form in forms))
+            def attempt_checkout():
+                try:
+                    return create_stage_checkout(order_id, authorization=auth)
+                except HTTPException as error:
+                    return error.status_code
+            results = concurrent(attempt_checkout)
+            forms = [result for result in results if result != 409]
+            self.assertEqual(len(forms), 1)
+            self.assertEqual(results.count(409), 7)
             self.assertEqual(forms[0].fields["MerchantTradeNo"][:2], "EP")
 
             config = get_payment_config()

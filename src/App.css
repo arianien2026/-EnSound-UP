@@ -100,27 +100,6 @@ button {
   margin-top: 30px;
 }
 
-.access-summary {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 0.25rem 0.85rem;
-  margin-block: 1rem 0.5rem;
-  padding: 0.65rem 0.85rem;
-  border: 1px solid #dbe5ff;
-  border-radius: 12px;
-  background: #f7f9ff;
-  color: #243759;
-  font-size: 0.875rem;
-  line-height: 1.5;
-}
-
-.access-summary-full {
-  border-color: #b2dcca;
-  background: #ecf8f1;
-  color: #1b5442;
-}
-
 .mode-switch {
   width: 100%;
   display: grid;
@@ -1817,7 +1796,8 @@ footer {
   margin-left: auto;
 }
 
-.header-utility-links a {
+.header-utility-links a,
+.header-utility-links .contact-link {
   min-height: 32px;
   padding: 0 10px;
   border: 1px solid #e1e5f7;
@@ -1832,7 +1812,8 @@ footer {
   text-decoration: none;
 }
 
-.header-utility-links a:hover {
+.header-utility-links a:hover,
+.header-utility-links .contact-link:hover {
   border-color: #6552f3;
   color: #5848d8;
 }
@@ -2023,3 +2004,334 @@ footer {
   background: #713407;
   color: #fff;
 }
+
+/* Compact mobile challenge controls: retain touch targets and answer feedback. */
+@media (max-width: 620px) {
+  .challenge-sound,
+  .challenge-sound.choose2-challenge-sound {
+    width: auto;
+    min-width: 144px;
+    min-height: 44px;
+    max-width: 100%;
+    padding: 9px 16px;
+    margin: 0 auto 12px;
+    flex-direction: row;
+    gap: 8px;
+    border-radius: 14px;
+    font-size: 15px;
+    line-height: 1.3;
+  }
+  .challenge-sound span { font-size: 20px; line-height: 1; }
+
+  .challenge-topbar ~ .contrast-title,
+  .challenge-topbar ~ .consonant-question {
+    font-size: clamp(21px, 5.5vw, 28px);
+    margin: 8px 0 4px;
+  }
+  .challenge-topbar ~ .question-count { margin-bottom: 10px; }
+  .challenge-topbar ~ .listen-instruction,
+  .challenge-topbar ~ .challenge-instruction {
+    margin: 8px 0;
+    font-size: 14px;
+    line-height: 1.4;
+  }
+  .challenge-choices,
+  .choose2-answer-grid { gap: 8px; }
+  .choose2-answer-grid { margin: 10px auto; }
+  .challenge-choices button,
+  .choose2-answer-grid button {
+    min-height: 62px;
+    padding: 5px 3px;
+    font-size: 24px;
+    gap: 3px;
+    border-radius: 14px;
+  }
+  .challenge-choices button small { font-size: 11px; }
+  .challenge-choices .answer-vowel { gap: 3px; }
+  .challenge-choices .answer-speaker { font-size: 14px; }
+
+  .challenge-feedback { margin: 10px auto 0; padding: 12px; border-radius: 16px; }
+  .challenge-feedback .feedback-symbol {
+    display: inline-grid;
+    vertical-align: middle;
+    width: 28px;
+    height: 28px;
+    margin: 0 6px 0 0;
+    font-size: 18px;
+  }
+  .challenge-feedback .feedback-title {
+    display: inline-block;
+    vertical-align: middle;
+    font-size: 19px;
+  }
+  .challenge-feedback .feedback-detail {
+    margin: 5px 0;
+    font-size: 13px;
+    line-height: 1.4;
+  }
+  .challenge-feedback .feedback-word { margin-top: 6px; font-size: 20px; }
+  .challenge-feedback .feedback-word span { font-size: 16px; }
+  .challenge-feedback-actions { gap: 8px; margin-top: 8px; }
+  .challenge-feedback-actions button {
+    min-height: 44px;
+    padding: 8px 5px;
+    font-size: 14px;
+    line-height: 1.3;
+  }
+  .challenge-feedback > p:not(.feedback-detail) { margin: 6px 0; }
+  .challenge-feedback > .next-question-button { min-height: 44px; margin-top: 8px; }
+}
+
+/* Verified access: distinct header colors; checking is not an active grant. */
+.header-utility-links .upgrade-full-button[data-access-state="full"] {
+  background: #00CEFF;
+  border-color: #00CEFF;
+  color: #12304A;
+  box-shadow: 0 5px 14px rgba(0, 206, 255, 0.18);
+}
+.header-utility-links .upgrade-full-button[data-access-state="full"]:hover {
+  background: #00CEFF;
+  border-color: #00CEFF;
+  box-shadow: 0 7px 18px rgba(0, 206, 255, 0.28);
+}
+.header-utility-links .upgrade-full-button[data-access-state="checking"] {
+  background: #edf1f6;
+  border-color: #c6d0dc;
+  color: #34465e;
+  box-shadow: none;
+}
+.header-utility-links .upgrade-full-button:focus-visible {
+  outline: 3px solid #8298cf;
+  outline-offset: 2px;
+}
+
+/* Launch 3F-R3: action-based, state-aware purchase and access. */
+.buyer-panel[data-buyer-view] { margin: 0 0 12px; padding: 0; background: white; color: #243454; }
+.buyer-panel[data-buyer-view] h3 { font-size: 1.35rem; margin: 8px 0 12px; color: #192d59; }
+.buyer-panel[data-buyer-view] p { line-height: 1.55; margin: 8px 0; }
+.buyer-panel .buyer-stage { color: #0b6656; font-size: .82rem; font-weight: 700; }
+.buyer-panel .buyer-choice, .buyer-panel .buyer-primary, .buyer-panel .buyer-secondary {
+  display: block; width: 100%; min-height: 44px; margin: 10px 0; padding: 12px 14px; border-radius: 12px;
+  border: 1px solid #dbe5ff; box-sizing: border-box; font: inherit; font-weight: 700; background: #fff; color: #23365c;
+}
+.buyer-panel .buyer-choice { text-align: left; }
+.buyer-choice strong, .buyer-choice span { display:block; }
+.buyer-choice span { margin-top: 4px; font-size: .84rem; font-weight: 400; }
+.buyer-panel .buyer-purple { background: #6552f3; color: white; border-color: #6552f3; }
+.buyer-panel .buyer-blue { background: #00CEFF; color: #12304A; border-color: #00CEFF; }
+.buyer-panel .buyer-secondary { background: #f7f9ff; }
+.buyer-panel .buyer-back { background: transparent; border: 0; color: #4153a6; padding: 9px 0; font-weight: 700; }
+.buyer-panel .buyer-status, .buyer-panel .buyer-price, .buyer-panel .buyer-capacity, .buyer-panel .buyer-release {
+  padding: 12px; border-radius: 12px; background: #f4f7fc; }
+.buyer-panel .buyer-full-banner { background: #00CEFF; color: #12304A; padding: 14px; border-radius: 12px; font-weight: 800; text-align: center; }
+.buyer-panel .buyer-capacity { margin: 10px 0; }
+.buyer-panel .buyer-capacity strong { font-size: 1.4rem; }
+.buyer-panel .buyer-price > strong, .buyer-panel .buyer-order-total strong { font-size: 1.35rem; color: #192d59; }
+.buyer-panel .buyer-policy, .buyer-panel .buyer-note, .buyer-panel .buyer-details { font-size: .88rem; }
+.buyer-panel .buyer-details { margin: 14px 0 4px; border-top: 1px solid #e1e7f2; padding-top: 10px; }
+.buyer-panel .buyer-details summary { cursor: pointer; font-weight: 700; color: #4153a6; }
+.buyer-panel .buyer-steps { padding-left: 22px; margin: 12px 0; line-height: 1.5; }
+.buyer-panel .buyer-steps li { margin-bottom: 8px; }
+.buyer-panel input { min-height: 44px; font: inherit; border: 1px solid #c3cee4; border-radius: 8px; }
+.buyer-panel button:focus-visible, .buyer-panel summary:focus-visible { outline: 3px solid #4168be; outline-offset: 2px; }
+
+/* Keep the 10-question test visible as a real action on every screen size. */
+.secondary-test-button.consonant-test-cta {
+  min-height: 44px;
+  max-width: 100%;
+  padding: 12px 20px;
+  background: #5146bf;
+  border-color: #5146bf;
+  color: #fff;
+  font-weight: 800;
+  line-height: 1.35;
+  box-shadow: 0 5px 14px rgba(81, 70, 191, .18);
+}
+.secondary-test-button.consonant-test-cta:hover { background: #4438a8; border-color: #4438a8; }
+.secondary-test-button.consonant-test-cta:focus-visible {
+  outline: 3px solid #8980dc;
+  outline-offset: 3px;
+}
+
+/* Desktop and tablet: compact only active question screens; mobile is unchanged.
+   Keep the order of content and existing FREE/FULL controls. */
+@media (min-width: 621px) {
+  .app-shell:has(.challenge-topbar) {
+    place-items: start center;
+    padding: 16px 20px;
+  }
+  .development-build-bar + .app-shell:has(.challenge-topbar) { padding-top: 46px; }
+  .app-card:has(.challenge-topbar) {
+    width: min(100%, 960px);
+    padding: 22px 28px;
+  }
+  .app-card:has(.challenge-topbar) .mode-switch {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    margin: 12px 0 14px;
+    gap: 3px;
+  }
+  .app-card:has(.challenge-topbar) .mode-button {
+    min-height: 44px;
+    padding: 6px 8px;
+    font-size: 14px;
+    line-height: 1.35;
+  }
+  .app-card:has(.challenge-topbar) .challenge-topbar {
+    min-height: 44px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding-inline: 104px;
+  }
+  .app-card:has(.challenge-topbar) .challenge-exit {
+    top: 0;
+    min-height: 44px;
+  }
+  .challenge-topbar ~ .contrast-title,
+  .challenge-topbar ~ .consonant-question {
+    font-size: clamp(25px, 3vw, 32px);
+    line-height: 1.25;
+    margin: 5px 0 4px;
+  }
+  .challenge-topbar ~ .question-count { margin: 0 0 8px; }
+  .challenge-topbar ~ .listen-instruction,
+  .challenge-topbar ~ .challenge-instruction {
+    margin: 6px 0 8px;
+    font-size: 15px;
+    line-height: 1.4;
+  }
+  .challenge-topbar ~ .challenge-sound,
+  .challenge-topbar ~ .challenge-sound.choose2-challenge-sound {
+    width: auto;
+    min-width: 180px;
+    max-width: 100%;
+    min-height: 50px;
+    margin: 0 auto 10px;
+    padding: 10px 20px;
+    flex-direction: row;
+    gap: 10px;
+    font-size: 16px;
+    border-radius: 14px;
+    line-height: 1.2;
+  }
+  .challenge-topbar ~ .challenge-sound span { font-size: 23px; line-height: 1; }
+  .challenge-topbar ~ .challenge-choices,
+  .challenge-topbar ~ .choose2-answer-grid {
+    max-width: 600px;
+    margin: 0 auto;
+    gap: 10px;
+  }
+  .challenge-topbar ~ .challenge-choices.diagnostic-guided-choices { max-width: 720px; }
+  .challenge-topbar ~ .challenge-choices button,
+  .challenge-topbar ~ .choose2-answer-grid button {
+    min-height: 68px;
+    font-size: 26px;
+    padding: 6px 8px;
+    border-radius: 15px;
+    gap: 4px;
+  }
+  .challenge-topbar ~ .challenge-feedback {
+    max-width: 600px;
+    margin: 12px auto 0;
+    padding: 12px 16px;
+    border-radius: 16px;
+  }
+  .challenge-topbar ~ .challenge-feedback .feedback-symbol {
+    display: inline-grid;
+    vertical-align: middle;
+    width: 32px;
+    height: 32px;
+    margin: 0 8px 0 0;
+    font-size: 20px;
+  }
+  .challenge-topbar ~ .challenge-feedback .feedback-title {
+    display: inline-block;
+    vertical-align: middle;
+    font-size: 21px;
+  }
+  .challenge-topbar ~ .challenge-feedback .feedback-detail { margin: 5px 0; font-size: 14px; line-height: 1.4; }
+  .challenge-topbar ~ .challenge-feedback .feedback-word { margin-top: 5px; font-size: 21px; }
+  .challenge-topbar ~ .challenge-feedback .feedback-word span { font-size: 17px; }
+  .challenge-topbar ~ .challenge-feedback > p:not(.feedback-detail) { margin: 6px 0; }
+  .challenge-topbar ~ .challenge-feedback .challenge-feedback-actions { margin-top: 8px; gap: 10px; }
+  .challenge-topbar ~ .challenge-feedback .challenge-feedback-actions button,
+  .challenge-topbar ~ .challenge-feedback > .next-question-button {
+    min-height: 44px;
+    padding: 8px 12px;
+    line-height: 1.3;
+  }
+  .challenge-topbar ~ .challenge-feedback > .next-question-button { margin-top: 8px; }
+  .app-card:has(.challenge-topbar) > footer { margin-top: 12px; }
+}
+
+@media (min-width: 621px) {
+  /* During a Choose 2 round, the pair picker belongs to the compare screen.
+     Exit returns to it; keep the active round focused on listening. */
+  .choose2-real:has(.l2-challenge .challenge-topbar) > :is(.eyebrow, .contrast-title, .contrast-subtitle, .free-vowel-picker, .selection-line, .needs-practice-board) {
+    display: none;
+  }
+}
+@media (min-width: 621px) {
+  .consonant-practice:has(.challenge-topbar) > :is(.eyebrow, .contrast-title, .contrast-subtitle, .consonant-pair-tabs) {
+    display: none;
+  }
+}
+@media (min-width: 621px) and (max-height: 800px) {
+  .app-card:has(.challenge-topbar) { padding-block: 12px; }
+  .app-card:has(.challenge-topbar) .brand { font-size: 32px; }
+  .app-card:has(.challenge-topbar) .tagline { margin-top: 4px; }
+  .app-card:has(.challenge-topbar) .mode-switch { margin: 8px 0; }
+  .challenge-topbar ~ .challenge-feedback { margin-top: 8px; }
+}
+
+/* Device metadata is display-only and grouped by registered browser. */
+.buyer-panel .buyer-device-list { padding:0; list-style:none; display:grid; gap:8px; margin:12px 0; }
+.buyer-panel .buyer-device-list li { background:#fff; border:1px solid #e0e5f2; padding:10px 12px; border-radius:12px; overflow-wrap:anywhere; }
+.buyer-panel .buyer-device-list .buyer-device-current { border-color:#00b3de; background:#eafaff; }
+.buyer-panel .buyer-device-heading { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:6px; }
+.buyer-panel .buyer-device-list p { margin:5px 0 0; font-size:13px; }
+.buyer-panel .buyer-device-list small { display:block; margin-top:5px; color:#59647e; font-size:12px; }
+.buyer-panel .buyer-current-tag { padding:2px 7px; background:#d0f5ff; color:#16455a; border-radius:8px; font-size:12px; }
+
+.buyer-progress{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;list-style:none;padding:0;margin:0 0 14px;font-size:.8rem}
+.buyer-progress li{border-radius:8px;background:#f2f4f9;color:#59647b;padding:8px 4px;text-align:center;overflow-wrap:anywhere}
+.buyer-progress li.current{background:#6252e8;color:white;font-weight:700}
+.buyer-progress li.complete{background:#eaf8ef;color:#286345;font-weight:700}
+
+/* Buyer status meaning is explicit in the text as well as color. */
+.buyer-panel .buyer-status-info { background: #dff2ff; color: #144f78; border: 1px solid #b8e0fa; }
+.buyer-panel .buyer-status-success { background: #dcf4e5; color: #185b37; border: 1px solid #a8dfbc; }
+.buyer-panel .buyer-status-warning { background: #fff0c2; color: #734900; border: 1px solid #f1d487; }
+.buyer-panel .buyer-status-error { background: #ffe1e6; color: #8b2339; border: 1px solid #efb7c2; }
+.buyer-panel[data-buyer-view] .buyer-step-label { font-size: .88rem; font-weight: 600; color: #4f5e78; margin: 12px 0 4px; }
+.buyer-panel .buyer-step-label + .buyer-choice { margin-top: 0; }
+.buyer-panel[data-buyer-view] .buyer-recheck-help { font-size: .82rem; text-align: center; color: #53617a; margin: -4px 0 10px; }
+
+
+/* Launch-3H-R9-R2: human support note and direct LINE link; no purchase logic. */
+.support-contact {
+  box-sizing: border-box; width: 100%; max-width: 620px; margin: 24px auto 0;
+  padding: 16px 20px; border: 1px solid #e1e7f2; border-radius: 14px;
+  background: #fff; color: #243454; text-align: left; line-height: 1.6;
+}
+.support-contact h3 { margin: 0 0 10px; font-size: 1rem; color: #192d59; }
+.support-contact-copy { font-size: .88rem; }
+.support-contact-copy p { margin: 6px 0; }
+.support-contact .support-line-link {
+  display: flex; align-items: center; justify-content: center; min-height: 44px;
+  box-sizing: border-box; width: 100%; margin-top: 12px; padding: 10px 12px;
+  border-radius: 10px; background: #06c755; color: #113a24;
+  font-weight: 700; text-decoration: none; text-align: center;
+}
+.support-contact .support-line-link:hover { background: #08b94f; }
+.support-contact a:focus-visible, .support-contact summary:focus-visible { outline: 3px solid #4168be; outline-offset: 3px; }
+.support-contact .support-line-id { margin: 4px 0 10px; color: #53617a; font-size: .78rem; text-align: center; }
+.support-contact .support-email-note { margin: 6px 0 2px; color: #53617a; font-size: .8rem; text-align: center; }
+.support-contact .support-email { display: block; text-align: center; font-size: .85rem; color: #4153a6; overflow-wrap: anywhere; }
+/* Contact content lives exclusively in the existing contact dialog. */
+.legal-modal-body .support-contact { width: 100%; max-width: none; margin: 0; padding: 0; border: 0; }
+.legal-modal-body .support-contact h3 { margin: 0 0 12px; }
+.legal-modal-body .support-contact p { margin: 6px 0; }
+.buyer-contact-entry { margin-top: 10px; padding-top: 10px; border-top: 1px solid #e1e7f2; text-align: center; }
+.buyer-contact-entry .contact-link { border: 0; background: transparent; color: #4153a6; font: inherit; font-size: .9rem; font-weight: 700; cursor: pointer; text-decoration: underline; min-height: 36px; }
+.contact-link:focus-visible { outline: 3px solid #4168be; outline-offset: 2px; }

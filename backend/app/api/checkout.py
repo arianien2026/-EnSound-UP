@@ -66,7 +66,9 @@ def create_stage_checkout(
                 if config.environment == PRODUCTION_ENVIRONMENT:
                     require_purchase_scope(authorized_email, order.entitlement_email, order.purchase_key)
                 require_scoped_email(order.entitlement_email)
-                trade_no = order.provider_order_id or merchant_trade_no(order)
+                if order.checkout_started_at is not None or order.provider_order_id is not None:
+                    raise HTTPException(status_code=409, detail="Payment already initiated; check original order")
+                trade_no = merchant_trade_no(order)
                 if order.checkout_started_at is None:
                     order.checkout_started_at = now
                     order.checkout_merchant_id = config.merchant_id

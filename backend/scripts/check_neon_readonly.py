@@ -23,7 +23,7 @@ from app.models import (
 )
 
 
-EXPECTED_REVISION = "4a_payment_release"
+EXPECTED_REVISION = "4b_device_profile"
 MIN_POSTGRES_VERSION = 180006
 NEXT_POSTGRES_MAJOR_VERSION = 190000
 EXPECTED_TABLES = {
