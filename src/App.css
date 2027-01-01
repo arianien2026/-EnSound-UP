@@ -2335,3 +2335,32 @@ footer {
 .buyer-contact-entry { margin-top: 10px; padding-top: 10px; border-top: 1px solid #e1e7f2; text-align: center; }
 .buyer-contact-entry .contact-link { border: 0; background: transparent; color: #4153a6; font: inherit; font-size: .9rem; font-weight: 700; cursor: pointer; text-decoration: underline; min-height: 36px; }
 .contact-link:focus-visible { outline: 3px solid #4168be; outline-offset: 2px; }
+
+
+/* UP Tools signature — D: parent brand above the product name. */
+.brand-lockup {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+}
+.studio-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: #172254;
+  font-size: 14px;
+  font-weight: 800;
+  line-height: 1.2;
+}
+.studio-brand img {
+  width: 24px;
+  height: 24px;
+  display: block;
+  object-fit: contain;
+}
+@media (max-width: 620px) {
+  .studio-brand { font-size: 12px; }
+  .studio-brand img { width: 20px; height: 20px; }
+}
+/* Keep active listening rounds compact (same existing title and controls). */
+.app-card:has(.challenge-topbar) .studio-brand { display: none; }

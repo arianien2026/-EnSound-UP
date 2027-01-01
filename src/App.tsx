@@ -5,6 +5,7 @@ import { useBuyer } from './payment/useBuyer'
 import { initialClaim, initialResume } from './payment/bootstrap'
 import { lookupCmudictWord } from './pronunciation/cmudictLookup'
 import type { WordPronunciation } from './pronunciation/pronunciationTypes'
+import upToolsLogo from './assets/up-tools-logo.webp'
 
 type WordToken = {
   raw: string
@@ -312,6 +313,18 @@ type FreeUsage = {
 
 const FREE_USAGE_KEY = 'ensound-free-usage'
 const FREE_TRIAL_LIMIT = 12
+
+function BrandLockup() {
+  return (
+    <div className="brand-lockup">
+      <div className="studio-brand">
+        <img src={upToolsLogo} alt="" width={24} height={24} />
+        <span>UP Tools</span>
+      </div>
+      <div className="brand">EnSound <span>UP</span></div>
+    </div>
+  )
+}
 
 export default function App() {
 const buyer = useBuyer()
@@ -1016,7 +1029,7 @@ function nextChallengeQuestion() {
           <header className="header">
             <div>
               <div className="brand-row">
-                <div className="brand">EnSound <span>UP</span></div>
+                <BrandLockup />
                 <div className="language-switch" aria-label={t('語言', 'Language')}>
                   <button className={uiLang === 'zh-TW' ? 'active' : ''} onClick={() => changeUiLang('zh-TW')}>繁中</button>
                   <button className={uiLang === 'en' ? 'active' : ''} onClick={() => changeUiLang('en')}>EN</button>
@@ -1590,7 +1603,7 @@ function nextChallengeQuestion() {
           <header className="header">
             <div>
               <div className="brand-row">
-                <div className="brand">EnSound <span>UP</span></div>
+                <BrandLockup />
                 <div className="language-switch" aria-label={t('語言', 'Language')}>
                   <button className={uiLang === 'zh-TW' ? 'active' : ''} onClick={() => changeUiLang('zh-TW')}>繁中</button>
                   <button className={uiLang === 'en' ? 'active' : ''} onClick={() => changeUiLang('en')}>EN</button>
@@ -1961,7 +1974,7 @@ if (chooseQuestion >= 5) {
     const recommendations=weakContrastRecommendations(diagMistakes)
     return <main className="app-shell"><section className="app-card vowel-test-card">
       <header className="header"><div><div className="brand-row">
-                <div className="brand">EnSound <span>UP</span></div>
+                <BrandLockup />
                 <div className="language-switch" aria-label={t('語言', 'Language')}>
                   <button className={uiLang === 'zh-TW' ? 'active' : ''} onClick={() => changeUiLang('zh-TW')}>繁中</button>
                   <button className={uiLang === 'en' ? 'active' : ''} onClick={() => changeUiLang('en')}>EN</button>
@@ -2100,7 +2113,7 @@ if (chooseQuestion >= 5) {
           <header className="header">
             <div>
               <div className="brand-row">
-                <div className="brand">EnSound <span>UP</span></div>
+                <BrandLockup />
                 <div className="language-switch" aria-label={t('語言', 'Language')}>
                   <button className={uiLang === 'zh-TW' ? 'active' : ''} onClick={() => changeUiLang('zh-TW')}>繁中</button>
                   <button className={uiLang === 'en' ? 'active' : ''} onClick={() => changeUiLang('en')}>EN</button>
@@ -2352,7 +2365,7 @@ if (chooseQuestion >= 5) {
     const done = consonantTestIndex >= 10
     return <main className="app-shell"><section className="app-card vowel-test-card consonant-test-card">
       <header className="header"><div><div className="brand-row">
-        <div className="brand">EnSound <span>UP</span></div>
+        <BrandLockup />
         <div className="language-switch" aria-label={t('語言', 'Language')}>
           <button className={uiLang === 'zh-TW' ? 'active' : ''} onClick={() => changeUiLang('zh-TW')}>繁中</button>
           <button className={uiLang === 'en' ? 'active' : ''} onClick={() => changeUiLang('en')}>EN</button>
@@ -2454,7 +2467,7 @@ if (chooseQuestion >= 5) {
 <header className="header">
   <div>
     <div className="brand-row">
-                <div className="brand">EnSound <span>UP</span></div>
+                <BrandLockup />
                 <div className="language-switch" aria-label={t('語言', 'Language')}>
                   <button className={uiLang === 'zh-TW' ? 'active' : ''} onClick={() => changeUiLang('zh-TW')}>繁中</button>
                   <button className={uiLang === 'en' ? 'active' : ''} onClick={() => changeUiLang('en')}>EN</button>
@@ -2634,7 +2647,7 @@ if (chooseQuestion >= 5) {
           <header className="header">
             <div>
               <div className="brand-row">
-                <div className="brand">EnSound <span>UP</span></div>
+                <BrandLockup />
                 <div className="language-switch" aria-label={t('語言', 'Language')}>
                   <button className={uiLang === 'zh-TW' ? 'active' : ''} onClick={() => changeUiLang('zh-TW')}>繁中</button>
                   <button className={uiLang === 'en' ? 'active' : ''} onClick={() => changeUiLang('en')}>EN</button>
@@ -2717,7 +2730,7 @@ if (chooseQuestion >= 5) {
           <header className="header">
             <div>
               <div className="brand-row">
-                <div className="brand">EnSound <span>UP</span></div>
+                <BrandLockup />
                 <div className="language-switch" aria-label={t('語言', 'Language')}>
                   <button className={uiLang === 'zh-TW' ? 'active' : ''} onClick={() => changeUiLang('zh-TW')}>繁中</button>
                   <button className={uiLang === 'en' ? 'active' : ''} onClick={() => changeUiLang('en')}>EN</button>
@@ -2825,7 +2838,7 @@ if (chooseQuestion >= 5) {
         <header className="header">
           <div>
             <div className="brand-row">
-                <div className="brand">EnSound <span>UP</span></div>
+                <BrandLockup />
                 <div className="language-switch" aria-label={t('語言', 'Language')}>
                   <button className={uiLang === 'zh-TW' ? 'active' : ''} onClick={() => changeUiLang('zh-TW')}>繁中</button>
                   <button className={uiLang === 'en' ? 'active' : ''} onClick={() => changeUiLang('en')}>EN</button>
