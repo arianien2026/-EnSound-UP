@@ -311,7 +311,7 @@ type FreeUsage = {
 }
 
 const FREE_USAGE_KEY = 'ensound-free-usage'
-const FREE_TRIAL_LIMIT = 3
+const FREE_TRIAL_LIMIT = 12
 
 export default function App() {
 const buyer = useBuyer()
@@ -472,14 +472,14 @@ function renderPaywall() {
       <p>
         {paywallReason === 'repeat' &&
           t(
-            '免費版提供 3 次 Repeat 體驗。升級完整版後即可使用無限 Repeat ♾️',
-            'Free includes 3 Repeat trials. Upgrade to Full for unlimited Repeat ♾️',
+            `免費版提供 ${FREE_TRIAL_LIMIT} 次 Repeat 體驗。升級完整版後即可使用無限 Repeat ♾️`,
+            `Free includes ${FREE_TRIAL_LIMIT} Repeat trials. Upgrade to Full for unlimited Repeat ♾️`,
           )}
 
         {paywallReason === 'questions' &&
           t(
-            '免費版提供 3 題體驗。升級完整版即可繼續挑戰。',
-            'Free includes 3 trial questions. Upgrade to Full to continue.',
+            `免費版提供 ${FREE_TRIAL_LIMIT} 題體驗。升級完整版即可繼續挑戰。`,
+            `Free includes ${FREE_TRIAL_LIMIT} trial questions. Upgrade to Full to continue.`,
           )}
       </p>
 
