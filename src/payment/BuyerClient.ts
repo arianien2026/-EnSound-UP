@@ -143,6 +143,7 @@ export class BuyerClient {
   private hostedStage = false
   private language = "zh-Hant"
   private orderRefresh = 0
+  private quotePending: Promise<PriceQuote | null> | null = null
   private resumeOrder: string | null = null
   setLanguage(isZh: boolean) { this.language = isZh ? "zh-Hant" : "en" }
   private expiryTimer: ReturnType<typeof setTimeout> | undefined
@@ -433,9 +434,14 @@ export class BuyerClient {
       if (this.checkingRevision === rev) this.checkingRevision = undefined
     }
   }
-  async priceQuote(): Promise<PriceQuote | null> {
+  priceQuote(): Promise<PriceQuote | null> {
+    if (this.quotePending) return this.quotePending
+    this.quotePending = this.fetchPriceQuote().finally(() => { this.quotePending = null })
+    return this.quotePending
+  }
+  private async fetchPriceQuote(): Promise<PriceQuote | null> {
     try {
-      const q = await this.request('/pricing')
+      const q = await this.request('/pricing', undefined, undefined, 75000)
       const count = q.first10_remaining
       if (![88, 99, 199].includes(q.amount) || q.currency !== 'TWD' ||
           !(count === null || (Number.isInteger(count) && count >= 0 && count <= 10)) ||
